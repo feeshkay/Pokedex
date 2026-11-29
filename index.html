@@ -7805,6 +7805,7 @@ function renderDuplicates(){
           <div>
             <div style="font-family:var(--font-display);font-weight:600;">${esc(g.name)}</div>
             <div class="set">${esc(g.set)} · #${esc(g.cardNumber)}</div>
+            ${sp ? `<div class="set" style="margin-top:2px;">Filed under: ${esc(taxBreadcrumb(sp))}</div>` : ''}
           </div>
           ${slot ? `<span class="chip sm" data-goto-binder="${slot.page}">${ICONS.binder} Pg ${slot.page}, pocket ${slot.pocket} · slot ${fmtInt(slot.slot)}</span>` : ''}
         </div>`;
@@ -7833,7 +7834,7 @@ function renderDuplicates(){
     intro = `Two different Pokémon are logged with the same set and card number, which can't be right: one of them has the wrong number or the wrong Pokémon. Use Edit on the card that is wrong.`;
     body = fi.clashes.length ? fi.clashes.map(cl => `<div class="card pair-card">
         <div class="set" style="margin-bottom:8px;"><strong>${esc(cl.set)} · #${esc(cl.cardNumber)}</strong></div>
-        ${cl.cards.map(c => `<div class="pair-line foil"><span class="badge review">${esc(c.species)}</span><span class="set">${esc(c.productName||'')} · ${esc(c.variance||'Regular')} · added ${esc(c.dateAdded||'')}</span><button class="btn sm ghost" data-action="edit-card" data-card="${esc(c.id)}">${ICONS.edit} Edit</button></div>`).join('')}
+        ${cl.cards.map(c => `<div class="pair-line foil"><span class="badge review">${esc(c.species)}</span><span class="set">${esc(c.productName||'')} · ${esc(c.variance||'Regular')} · added ${esc(c.dateAdded||'')}${speciesByName.get(c.species) ? ' · Filed under: ' + esc(taxBreadcrumb(speciesByName.get(c.species))) : ''}</span><button class="btn sm ghost" data-action="edit-card" data-card="${esc(c.id)}">${ICONS.edit} Edit</button></div>`).join('')}
       </div>`).join('')
       : `<div class="emptystate card">${ICONS.empty}<h3>Nothing to fix</h3><p>Every set + card number belongs to one Pokémon.</p></div>`;
   }
