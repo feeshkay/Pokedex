@@ -845,7 +845,7 @@ a.btn, a.btn:hover{text-decoration:none;}
 .linklike{background:none;border:0;padding:0;font:inherit;font-weight:600;color:var(--brass);cursor:pointer;text-align:left;}
 .dc-kind{cursor:pointer;} .dc-kind.active{background:var(--brass-soft);}
 </style>
-<style>.pocket.has-art .lv,.pocket.has-art .nm,.pocket.has-art .dc-lines{color:#fff!important;text-shadow:0 1px 3px #000}</style>
+<style>.pocket.has-art .lv,.pocket.has-art .nm,.pocket.has-art .dc-lines{color:#fff!important;text-shadow:0 1px 3px #000}.pocket.label.has-color:not(.has-art) .lv,.pocket.label.has-color:not(.has-art) .nm,.pocket.label.has-color:not(.has-art) .dc-lines{color:var(--lc-text)!important}</style>
 </head>
 <body>
 <div id="app">
@@ -6030,8 +6030,9 @@ function renderPocket(slot, editMode, selection, hl){
     const bodyAttr = editMode ? `data-action="edit-label-tap" data-slot="${esc(slot.key)}"` : (hasCard ? `data-k2="card-view" data-key="${esc(slot.key)}" role="button" tabindex="0"` : '');
     const lvTxt = slot.cardKind === 'art' ? 'ART' : slot.cardKind === 'fact' ? 'DID YOU KNOW' : (slot.labelLevel||'');
     const artUrl = (STATE.settings.labelArt || {})[slot.key];
-    return `<div class="${cls}${artUrl ? ' has-art' : ''}" ${bodyAttr}${artUrl ? ` style="background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,.5)),url('${artUrl}') center/cover;color:#fff;"` : ''}>
-      <div class="lv">${esc(lvTxt)}</div>
+    const lc = artUrl ? null : labelColorFor(slot);
+    return `<div class="${cls}${artUrl ? ' has-art' : ''}${lc ? ' has-color' : ''}" ${bodyAttr}${artUrl ? ` style="background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,.5)),url('${artUrl}') center/cover;color:#fff;"` : labelColorStyle(lc)}>
+      <div class="lv">${esc(lvTxt)}${lc ? ' · ' + esc(lc.name) : ''}</div>
       <div class="nm">${esc(displayText)}</div>
       ${slot.details && slot.details.length ? `<div class="dc-lines">${esc(slot.details.slice(0,4).join(' · '))}</div>` : ''}
       ${editMode ? `
@@ -9081,6 +9082,17 @@ function arrSetSecFam(secKey, v){
   if(v) STATE.settings.sectionFamilyRows[secKey] = v; else delete STATE.settings.sectionFamilyRows[secKey];
   layoutSave(); render();
 }
+/* Label card colors: one color per category (same colors as the card sleeve labels list). Sub-category and group cards use their category's color; Part cards have none. */
+const CAT_COLORS = {"The Original One":["Navy","#7F93C9"],"Sinnoh Creation Trio (Time, Space & Antimatter)":["Navy","#7F93C9"],"Arceus & Sinnoh Creation Trio (Time, Space & Antimatter)":["Navy","#7F93C9"],"Lake Guardians (Knowledge, Emotion & Willpower)":["Sky","#C5E7F8"],"Hoenn Titans (Land, Sea & Sky)":["Orange","#F9B572"],"Regigigas & the Regis":["Gray","#D3D7DB"],"Johto Tower Guardians & Legendary Beasts (Sea, Sky, Thunder, Fire & Water)":["Yellow","#FFF08A"],"Unova Original Dragon (Truth & Ideals)":["Black","#505050"],"Kalos Trio (Life, Destruction & Order)":["Pink","#F8C3D9"],"Alola Guardian Deities (Tapus)":["Lime","#D7EC8E"],"Forces of Nature (Kami Quartet)":["Blue","#A9CBF2"],"Galar & Crown Tundra Legends":["Red","#F29A9A"],"Origins & Genetics":["Pink","#F8C3D9"],"Time, Wishes & Dreams":["Lavender","#DDD5F6"],"Cosmic Concepts":["Indigo","#9AA7E3"],"Spirits of Nature & Sea":["Teal","#8FD6D0"],"Wonder Spirits (Music, Mischief, Jewels, Steam & Storm)":["Magenta","#E79BD0"],"Artificial Life":["Steel","#B3C0CC"],"Swords of Justice":["Blue","#A9CBF2"],"Treasures of Ruin":["Forest","#7FB985"],"Momotaro Legends (Kitakami)":["Burgundy","#C98798"],"Ancient Paradox (Past Paradox)":["Rust","#E39A74"],"Paleozoic Era (Ancient Life)":["Olive","#C8C783"],"Mesozoic Era (Age of Reptiles)":["Forest","#7FB985"],"Chimeric Revivals (Mismatched Fossils)":["Magenta","#E79BD0"],"Prehistoric-Inspired (Not Revived Fossils)":["Brown","#C6A07C"],"Earth & Sky (Geology & Natural Phenomena)":["Gray","#D3D7DB"],"Protista (Protists & Amorphous Life)":["Lime","#D7EC8E"],"Fungi (Fungi)":["Burgundy","#C98798"],"Plantae (Plants)":["Green","#A6DC9A"],"Animalia (Animals)":["Brown","#C6A07C"],"Folklore & Mythology":["Purple","#BEA0E6"],"Artifacts (Human-Made Things)":["Steel","#B3C0CC"],"Future Paradox (Iron Pokémon)":["Black","#505050"],"Ultra Beasts (From Beyond Space-Time)":["Magenta","#E79BD0"]};
+function labelColorFor(row){
+  try{
+    if(!row || !taxNewActive() || (STATE.settings && STATE.settings.labelColors === 'off')) return null;
+    if(row.type !== 'CATEGORY LABEL' && row.type !== 'SUBCATEGORY LABEL' && row.type !== 'ROW LABEL') return null;
+    const c = CAT_COLORS[row.category]; if(!c) return null;
+    return { name:c[0], hex:c[1], text: c[0] === 'Black' ? '#fff' : '#111' };
+  }catch(e){ return null; }
+}
+const labelColorStyle = lc => lc ? `style="background:${lc.hex};--lc-text:${lc.text};color:${lc.text};"` : '';
 function artStyle(url){ return url ? `style="background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,.5)),url('${url}') center/cover;color:#fff;"` : ''; }
 function arrPocketHTML(page, pocket){
   const c = arrCell(page, pocket), ap = page + ':' + pocket;
@@ -9088,13 +9100,13 @@ function arrPocketHTML(page, pocket){
   const fine = window.matchMedia && matchMedia('(pointer:fine)').matches;
   const isSel = arrSel && c.pos != null && arrSel.secKey === c.secKey && arrSel.pos === c.pos;
   if(c.kind === 'head'){
-    const art = (STATE.settings.labelArt || {})[c.row.key];
-    return `<div class="pocket label arr arr-head ${isSel?'arr-sel':''}${art?' has-art':''}" ${artStyle(art)} data-ap="${ap}" ${fine?'draggable="true"':''} role="button" tabindex="0" aria-label="${esc(arrHeadWord(c.lvl))} card ${esc(c.text)}. Tap to pick it up"><div class="lv">${esc(c.row.labelLevel||'')}</div><div class="nm">${esc(c.text)}</div></div>`;
+    const art = (STATE.settings.labelArt || {})[c.row.key], lc = art ? null : labelColorFor(c.row);
+    return `<div class="pocket label arr arr-head ${isSel?'arr-sel':''}${art?' has-art':''}${lc?' has-color':''}" ${art ? artStyle(art) : labelColorStyle(lc)} data-ap="${ap}" ${fine?'draggable="true"':''} role="button" tabindex="0" aria-label="${esc(arrHeadWord(c.lvl))} card ${esc(c.text)}. Tap to pick it up"><div class="lv">${esc(c.row.labelLevel||'')}${lc ? ' · ' + esc(lc.name) : ''}</div><div class="nm">${esc(c.text)}</div></div>`;
   }
   if(c.kind === 'auto'){
     const r = c.row, txt = STATE.labelOverrides[r.key] || r.display;
-    const art = (STATE.settings.labelArt || {})[r.key];
-    return `<div class="pocket label arr-auto${art?' has-art':''}" ${artStyle(art)}><div class="lv">${esc(r.labelLevel||'')}</div><div class="nm">${esc(txt)}</div></div>`;
+    const art = (STATE.settings.labelArt || {})[r.key], lc = art ? null : labelColorFor(r);
+    return `<div class="pocket label arr-auto${art?' has-art':''}${lc?' has-color':''}" ${art ? artStyle(art) : labelColorStyle(lc)}><div class="lv">${esc(r.labelLevel||'')}${lc ? ' · ' + esc(lc.name) : ''}</div><div class="nm">${esc(txt)}</div></div>`;
   }
   if(c.kind === 'empty') return `<div class="pocket empty arr arr-empty ${c.spot?'arr-spotcell':''} ${isSel?'arr-sel':''}" data-ap="${ap}" role="button" tabindex="0" aria-label="${c.spot?'Blank spot':'Empty pocket'} ${pocket}. Tap to add a card or place a Pokémon"><span class="arr-plus" aria-hidden="true">${c.spot?'blank':'＋'}</span></div>`;
   if(c.kind === 'label'){
@@ -9660,6 +9672,8 @@ function openLayoutOptions(){
     <div class="section-title">Sub-sub categories (third level and deeper)</div>
     <div class="lay-sel"><label>Where each one starts</label>${sel('deepRows', LAYOUT_OPTS.deepRows !== false ? '1' : '0', [['1','On a new row'],['0','Keep flowing, no new row']])}</div>
     <div class="lay-sel"><label>Label cards</label>${sel('deepLabels', LAYOUT_OPTS.deepLabels || 'deepest', [['deepest','One card (the deepest level)'],['all','One card for each new level'],['none','No label cards']])}</div>
+    <div class="section-title">Label card colors</div>
+    <div class="lay-sel"><label>Color the label cards</label>${sel('labelColors', STATE.settings.labelColors === 'off' ? 'off' : 'on', [['on','By category (matches the sleeve list)'],['off','No colors']])}</div>
     <div class="section-title">Special forms</div>
     <div class="lay-sel"><label>Mega Evolutions</label>${sel('mega', FP.mega || 'inline', sp3)}</div>
     <div class="lay-sel"><label>Gigantamax</label>${sel('gmax', FP.gmax || 'inline', sp3)}</div>
@@ -9685,6 +9699,7 @@ function layoutSetOpt(opt, v){
   else if(opt.indexOf('lp-') === 0){ st.labelPlace = Object.assign({ group:'start', category:'start', sub:'start' }, st.labelPlace || {}); st.labelPlace[opt.slice(3)] = v; }
   else if(opt === 'deepRows') st.deepRows = (v === '1');
   else if(opt === 'deepLabels') st.deepLabels = v;
+  else if(opt === 'labelColors') st.labelColors = (v === 'off' ? 'off' : 'on');
   else { st.formsPlace = Object.assign({ mega:'inline', gmax:'inline', primal:'inline', regional:'row' }, st.formsPlace || {}); st.formsPlace[opt] = v; }
   layoutSave(); openLayoutOptions(); render();
 }
@@ -9815,7 +9830,7 @@ function cardViewModal(key){
 function printCardsSheet(cards, title){
   if(!cards.length){ toast('There are no cards to print yet.'); return; }
   const h = x => String(x).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
-  const body = cards.map(c => `<div class="c ${c.cls || ''}"><div class="lv">${h(c.level || '')}</div><div class="t">${h(c.title)}</div>${(c.lines || []).map(l => `<p>${h(l)}</p>`).join('')}</div>`).join('');
+  const body = cards.map(c => `<div class="c ${c.cls || ''}"${c.color ? ` style="background:${h(c.color.hex)};color:${h(c.color.text)};-webkit-print-color-adjust:exact;print-color-adjust:exact;"` : ''}><div class="lv"${c.color ? ` style="color:${h(c.color.text)};"` : ''}>${h(c.level || '')}${c.color ? ' · ' + h(c.color.name) : ''}</div><div class="t">${h(c.title)}</div>${(c.lines || []).map(l => `<p>${h(l)}</p>`).join('')}</div>`).join('');
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${h(title)}</title><style>
     @page{size:letter;margin:8mm;} body{margin:0;font-family:Georgia,serif;color:#1c2b24;}
     .sheet{display:grid;grid-template-columns:repeat(3,63mm);grid-auto-rows:88mm;gap:0;justify-content:center;}
@@ -9832,7 +9847,7 @@ function descriptorCardList(){
 }
 function headingCardList(){
   const seen = new Set(), out = [];
-  BINDER.forEach(r => { if(['GROUP LABEL','CATEGORY LABEL','SUBCATEGORY LABEL','ROW LABEL'].includes(r.type)){ const k = r.type + '|' + r.display; if(seen.has(k)) return; seen.add(k); out.push({ level: { 'GROUP LABEL':'Part', 'CATEGORY LABEL':'Category', 'SUBCATEGORY LABEL':'Sub-category', 'ROW LABEL':'Group' }[r.type], title: STATE.labelOverrides[r.key] || r.display, lines:[] }); } });
+  BINDER.forEach(r => { if(['GROUP LABEL','CATEGORY LABEL','SUBCATEGORY LABEL','ROW LABEL'].includes(r.type)){ const k = r.type + '|' + r.display; if(seen.has(k)) return; seen.add(k); out.push({ level: { 'GROUP LABEL':'Part', 'CATEGORY LABEL':'Category', 'SUBCATEGORY LABEL':'Sub-category', 'ROW LABEL':'Group' }[r.type], title: STATE.labelOverrides[r.key] || r.display, lines:[], color: labelColorFor(r) }); } });
   return out;
 }
 
