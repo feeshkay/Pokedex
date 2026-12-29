@@ -1109,7 +1109,11 @@ function computeBinderLayout(species){
             else if(it.k === 'label' || it.k === 'blank' || it.k === 'spot' || it.k === 'head') seq.push(it);
           });
           while(seq.length && seq[seq.length-1].k === 'blank') seq.pop();
-          list.filter(s => !used.has(s.name)).forEach(s => seq.push({k:'p', s, fresh:true}));
+          list.filter(s => !used.has(s.name)).forEach(s => {
+            let at = -1;
+            seq.forEach((it, i) => { if(it.k === 'p' && layoutFamKey(it.s) === layoutFamKey(s)) at = i; });
+            seq.splice(at < 0 ? seq.length : at + 1, 0, {k:'p', s, fresh:true});
+          });
           seq.forEach(it => {
             if(it.k === 'p') putPk(it.s, it.fresh ? {fresh:true} : null);
             else if(it.k === 'blank') skipOne();
@@ -1588,6 +1592,41 @@ STATE.customSpecies.forEach(sp => {
     speciesByName.set(sp.name, sp);
   }
 });
+/* ---- Keeping added forms with their family ---- */
+function relRoot(name){ return String(name||'').replace(/\s*\(.*\)\s*$/,'').trim(); }
+function isCustomSp(sp){ return String((sp && sp.id) || '').startsWith('custom-'); }
+// The existing Pokémon that a new one is probably a form of: same Dex # first, then its name appearing in the new name.
+function findRelative(name, dex){
+  const builtIn = SPECIES.filter(x => !isCustomSp(x) && x.name !== name);
+  const pick = list => list.find(x => !x.variant) || list[0] || null;
+  if(dex){ const same = builtIn.filter(x => x.dex === dex); if(same.length) return pick(same); }
+  const low = ' ' + String(name||'').toLowerCase().replace(/[()\-]/g,' ').replace(/\s+/g,' ') + ' ';
+  const hits = builtIn.filter(x => low.includes(' ' + relRoot(x.name).toLowerCase() + ' '));
+  if(!hits.length) return null;
+  const len = Math.max(...hits.map(x => relRoot(x.name).length));
+  return pick(hits.filter(x => relRoot(x.name).length === len));
+}
+function formLabelFor(base){
+  const root = base.baseSpecies || base.name;
+  const sib = SPECIES.find(x => !isCustomSp(x) && x.variant && x.baseSpecies === root && !/^(Mega|Gigantamax|Primal|Alolan|Galarian|Hisuian|Paldean) /.test(x.name));
+  return sib ? sib.variant : 'Form';
+}
+function repairCustomForms(){
+  let changed = false;
+  (STATE.customSpecies||[]).forEach(c => {
+    const sp = c && speciesByName.get(c.name);
+    if(!sp || sp.baseSpecies || (STATE.familyOverrides||{})[sp.name]) return;
+    const b = findRelative(sp.name, sp.dex);
+    if(!b) return;
+    const patch = { baseSpecies: b.baseSpecies || b.name, variant: sp.variant || formLabelFor(b), dex: sp.dex || b.dex,
+      evoFamily: b.evoFamily || b.name, evoOrder: b.evoOrder || 1, group: b.group, category: b.category, subcategory: b.subcategory };
+    Object.assign(sp, patch); Object.assign(c, patch);
+    STATE.categoryOverrides[sp.name] = { group: b.group, category: b.category, subcategory: b.subcategory };
+    changed = true;
+  });
+  if(changed){ persist('customSpecies'); persist('categoryOverrides'); }
+}
+
 /* ---- Renaming Pokémon ----
    Your rename is saved by the built-in species id (STATE.settings.speciesRenames: id -> name) and re-applied
    on every start. Everything you own that is filed under the old name (cards, binder picks, categories...)
@@ -1783,6 +1822,7 @@ Object.keys(STATE.familyOverrides).forEach(nm => {
   const ov = STATE.familyOverrides[nm];
   if(sp && ov) Object.assign(sp, ov);
 });
+repairCustomForms();
 rebuildBinder();
 
 /* ---------------- Pokémon artwork (official art, hotlinked — never stored locally) ---------------- */
@@ -3842,7 +3882,18 @@ function openAddSpeciesModal(prefill){
     $('#newSpGroup').addEventListener('change', e => { sync(); state.group = e.target.value; state.category=''; state.subcategory=''; paint(); });
     $('#newSpCategory').addEventListener('change', e => { sync(); state.category = e.target.value; state.subcategory=''; paint(); });
     $('#newSpSubcategory').addEventListener('change', e => { state.subcategory = e.target.value; });
-    $('#newSpName').addEventListener('change', () => { sync(); const before = state.form; autoForm(); if(state.form !== before) paint(); });
+    $('#newSpName').addEventListener('change', () => {
+      sync();
+      const rel = !state.base && state.name.trim() ? findRelative(state.name.trim(), null) : null;
+      if(rel){
+        state.base = rel.name; applyBase(); autoForm();
+        if(!state.form) state.form = formLabelFor(rel);
+        state.formTouched = false; paint(true);
+        toast(`Filled in from ${rel.name}. Change anything that isn't right.`);
+        return;
+      }
+      const before = state.form; autoForm(); if(state.form !== before) paint();
+    });
     $('#newSpBase').addEventListener('change', () => {
       sync();
       const b = baseSp();
@@ -3885,6 +3936,8 @@ function openAddSpeciesModal(prefill){
       evoOrder: sameLine ? (state.stage || 1) : 1,
       types: state.types.length ? state.types.slice() : ['Normal'],
     };
+    // Sharing a Dex # with the Pokémon it was copied from means it is a form, not an evolution.
+    if(!state.form && sameLine && dex && b.dex === dex) state.form = formLabelFor(b);
     if(state.form){
       sp.variant = state.form;
       let baseName = b ? (b.baseSpecies || b.name) : null;
@@ -9082,14 +9135,19 @@ function arrSetSecFam(secKey, v){
   if(v) STATE.settings.sectionFamilyRows[secKey] = v; else delete STATE.settings.sectionFamilyRows[secKey];
   layoutSave(); render();
 }
-/* Label card colors: one color per category (same colors as the card sleeve labels list). Sub-category and group cards use their category's color; Part cards have none. */
-const CAT_COLORS = {"The Original One":["Navy","#7F93C9"],"Sinnoh Creation Trio (Time, Space & Antimatter)":["Navy","#7F93C9"],"Arceus & Sinnoh Creation Trio (Time, Space & Antimatter)":["Navy","#7F93C9"],"Lake Guardians (Knowledge, Emotion & Willpower)":["Sky","#C5E7F8"],"Hoenn Titans (Land, Sea & Sky)":["Orange","#F9B572"],"Regigigas & the Regis":["Gray","#D3D7DB"],"Johto Tower Guardians & Legendary Beasts (Sea, Sky, Thunder, Fire & Water)":["Yellow","#FFF08A"],"Unova Original Dragon (Truth & Ideals)":["Black","#505050"],"Kalos Trio (Life, Destruction & Order)":["Pink","#F8C3D9"],"Alola Guardian Deities (Tapus)":["Lime","#D7EC8E"],"Forces of Nature (Kami Quartet)":["Blue","#A9CBF2"],"Galar & Crown Tundra Legends":["Red","#F29A9A"],"Origins & Genetics":["Pink","#F8C3D9"],"Time, Wishes & Dreams":["Lavender","#DDD5F6"],"Cosmic Concepts":["Indigo","#9AA7E3"],"Spirits of Nature & Sea":["Teal","#8FD6D0"],"Wonder Spirits (Music, Mischief, Jewels, Steam & Storm)":["Magenta","#E79BD0"],"Artificial Life":["Steel","#B3C0CC"],"Swords of Justice":["Blue","#A9CBF2"],"Treasures of Ruin":["Forest","#7FB985"],"Momotaro Legends (Kitakami)":["Burgundy","#C98798"],"Ancient Paradox (Past Paradox)":["Rust","#E39A74"],"Paleozoic Era (Ancient Life)":["Olive","#C8C783"],"Mesozoic Era (Age of Reptiles)":["Forest","#7FB985"],"Chimeric Revivals (Mismatched Fossils)":["Magenta","#E79BD0"],"Prehistoric-Inspired (Not Revived Fossils)":["Brown","#C6A07C"],"Earth & Sky (Geology & Natural Phenomena)":["Gray","#D3D7DB"],"Protista (Protists & Amorphous Life)":["Lime","#D7EC8E"],"Fungi (Fungi)":["Burgundy","#C98798"],"Plantae (Plants)":["Green","#A6DC9A"],"Animalia (Animals)":["Brown","#C6A07C"],"Folklore & Mythology":["Purple","#BEA0E6"],"Artifacts (Human-Made Things)":["Steel","#B3C0CC"],"Future Paradox (Iron Pokémon)":["Black","#505050"],"Ultra Beasts (From Beyond Space-Time)":["Magenta","#E79BD0"]};
+/* Label card colors: same colors as the card sleeve labels list. Each category, sub-category and group has its own color (fish blue, mammals tan, bugs goldenrod, and so on); anything not listed uses its category's color. Brown is for land mammals only and Red is for lava only. Part cards are white paper with colored ink. */
+const LABEL_COLORS = {"C|Arceus & Sinnoh Creation Trio (Time, Space & Antimatter)":["Ivory","#FFF8E1"],"C|Lake Guardians (Knowledge, Emotion & Willpower)":["Light Blue","#CFE6F7"],"C|Hoenn Titans (Land, Sea & Sky)":["Indigo","#9AA7E3"],"C|Regigigas & the Regis":["Gray","#C9CDD2"],"C|Johto Tower Guardians & Legendary Beasts (Sea, Sky, Thunder, Fire & Water)":["Canary Yellow","#FFF59D"],"C|Unova Original Dragon (Truth & Ideals)":["Lilac","#DCCBF2"],"C|Kalos Trio (Life, Destruction & Order)":["Pink","#FFC9DC"],"C|Alola Guardian Deities (Tapus)":["Lime","#D9F26B"],"C|Forces of Nature (Kami Quartet)":["Turquoise","#86DDD6"],"C|Galar & Crown Tundra Legends":["Salmon","#FFA99A"],"C|Origins & Genetics":["Pink","#FFC9DC"],"C|Time, Wishes & Dreams":["Lilac","#DCCBF2"],"C|Cosmic Concepts":["Orchid","#C79BE0"],"C|Spirits of Nature & Sea":["Turquoise","#86DDD6"],"C|Wonder Spirits (Music, Mischief, Jewels, Steam & Storm)":["Peach","#FFD9C2"],"C|Artificial Life":["Steel","#B3C0CC"],"C|Swords of Justice":["Light Blue","#CFE6F7"],"C|Treasures of Ruin":["Pastel Green","#CFEFC8"],"C|Momotaro Legends (Kitakami)":["Salmon","#FFA99A"],"C|Ancient Paradox (Past Paradox)":["Rust","#E39A74"],"C|Paleozoic Era (Ancient Life)":["Turquoise","#86DDD6"],"S|Radiodonta (Anomalocaridids)":["Turquoise","#86DDD6"],"S|Xiphosura (Horseshoe Crabs & Trilobite-likes)":["Turquoise","#86DDD6"],"S|Crinoidea (Sea Lilies)":["Turquoise","#86DDD6"],"S|Ammonoidea (Ammonites)":["Turquoise","#86DDD6"],"C|Mesozoic Era (Age of Reptiles)":["Bright Green","#7FD66B"],"S|Pterosauria (Pterosaurs)":["Light Blue","#CFE6F7"],"S|Avialae (Early Birds)":["Orange","#FFBE7A"],"S|Testudines (Prehistoric Sea Turtles)":["Forest Green","#7FB985"],"S|Dinosauria (Dinosaurs)":["Bright Green","#7FD66B"],"G|Ornithischia (Bird-hipped Dinosaurs)":["Bright Green","#7FD66B"],"G|Theropoda (Theropods)":["Bright Green","#7FD66B"],"G|Sauropodomorpha (Long-necked Dinosaurs)":["Bright Green","#7FD66B"],"C|Chimeric Revivals (Mismatched Fossils)":["Orchid","#C79BE0"],"C|Prehistoric-Inspired (Not Revived Fossils)":["Peach","#FFD9C2"],"C|Earth & Sky (Geology & Natural Phenomena)":["Gray","#C9CDD2"],"S|Rocks, Crystals & Minerals":["Gray","#C9CDD2"],"S|Fire & Lava":["Red","#F29A9A"],"S|Electricity & Storms":["Canary Yellow","#FFF59D"],"S|Ice & Snow":["Light Blue","#CFE6F7"],"S|Celestial Bodies":["Lilac","#DCCBF2"],"C|Protista (Protists & Amorphous Life)":["Ivory","#FFF8E1"],"S|Amoebozoa (Amoebas & Slime Molds)":["Ivory","#FFF8E1"],"S|Eukaryota (Single Cells & Cell Clusters)":["Ivory","#FFF8E1"],"C|Fungi (Fungi)":["Peach","#FFD9C2"],"S|Basidiomycota (Mushrooms)":["Peach","#FFD9C2"],"S|Ascomycota (Cordyceps & Relatives)":["Peach","#FFD9C2"],"C|Plantae (Plants)":["Lime","#D9F26B"],"S|Angiospermae (Flowering Plants)":["Lime","#D9F26B"],"G|Trees, Shrubs, Vines & Cacti":["Lime","#D9F26B"],"G|Flowers & Blossoms":["Pink","#FFC9DC"],"G|Fruits, Seeds, Nuts & Vegetables":["Rust","#E39A74"],"G|Aquatic Plants (Water Lilies & Lotus)":["Turquoise","#86DDD6"],"C|Animalia (Animals)":["Ivory","#FFF8E1"],"S|Cnidaria (Cnidarians)":["Turquoise","#86DDD6"],"G|Medusozoa (Jellyfish)":["Turquoise","#86DDD6"],"S|Mollusca (Mollusks)":["Turquoise","#86DDD6"],"G|Anthozoa (Corals & Anemones)":["Turquoise","#86DDD6"],"G|Bivalvia (Clams & Oysters)":["Turquoise","#86DDD6"],"G|Gastropoda (Snails & Slugs)":["Turquoise","#86DDD6"],"G|Cephalopoda (Octopuses & Squids)":["Turquoise","#86DDD6"],"S|Echinodermata (Echinoderms)":["Turquoise","#86DDD6"],"G|Asteroidea (Sea Stars)":["Turquoise","#86DDD6"],"G|Echinoidea (Sea Urchins)":["Turquoise","#86DDD6"],"S|Annelida (Segmented Worms)":["Pink","#FFC9DC"],"S|Arthropoda (Arthropods)":["Goldenrod","#F2C94C"],"G|Holothuroidea (Sea Cucumbers)":["Turquoise","#86DDD6"],"G|Araneae (Spiders)":["Goldenrod","#F2C94C"],"G|Scorpiones (Scorpions)":["Goldenrod","#F2C94C"],"G|Chilopoda (Centipedes)":["Goldenrod","#F2C94C"],"G|Thecostraca (Barnacles)":["Turquoise","#86DDD6"],"G|Isopoda (Woodlice & Pill Bugs)":["Goldenrod","#F2C94C"],"G|Decapoda (Crabs, Lobsters & Shrimp)":["Turquoise","#86DDD6"],"G|Odonata (Dragonflies)":["Goldenrod","#F2C94C"],"G|Neuroptera (Antlions & Lacewings)":["Goldenrod","#F2C94C"],"G|Mantodea (Mantises)":["Goldenrod","#F2C94C"],"G|Orthoptera (Crickets & Grasshoppers)":["Goldenrod","#F2C94C"],"G|Hemiptera (True Bugs & Cicadas)":["Goldenrod","#F2C94C"],"G|Coleoptera (Beetles)":["Goldenrod","#F2C94C"],"G|Hymenoptera (Bees, Wasps & Ants)":["Goldenrod","#F2C94C"],"G|Diptera (Flies)":["Goldenrod","#F2C94C"],"G|Lepidoptera (Butterflies & Moths)":["Goldenrod","#F2C94C"],"S|Chordata (Chordates)":["Ivory","#FFF8E1"],"G|Elasmobranchii (Sharks & Rays)":["Light Blue","#CFE6F7"],"G|Syngnathidae (Seahorses & Pipefish)":["Blue","#8EC1EE"],"G|Eels & Eel-like Fish (Anguilliformes & Gymnotiformes)":["Blue","#8EC1EE"],"G|Siluriformes (Catfish)":["Blue","#8EC1EE"],"G|Lophiiformes (Anglerfish)":["Blue","#8EC1EE"],"G|Tetraodontiformes (Pufferfish & Relatives)":["Blue","#8EC1EE"],"G|Other Ray-finned Fish (Teleostei)":["Blue","#8EC1EE"],"G|Sarcopterygii (Lobe-finned Fish)":["Blue","#8EC1EE"],"G|Caudata (Salamanders)":["Pastel Green","#CFEFC8"],"G|Anura (Frogs & Toads)":["Pastel Green","#CFEFC8"],"G|Testudines (Turtles & Tortoises)":["Forest Green","#7FB985"],"G|Serpentes (Snakes)":["Bright Green","#7FD66B"],"G|Lacertilia (Lizards, Geckos & Chameleons)":["Bright Green","#7FD66B"],"G|Crocodilia (Crocodiles & Alligators)":["Bright Green","#7FD66B"],"G|Palaeognathae (Flightless Ground Birds)":["Orange","#FFBE7A"],"G|Galliformes (Chickens & Game Birds)":["Orange","#FFBE7A"],"G|Anseriformes & Relatives (Waterbirds & Seabirds)":["Orange","#FFBE7A"],"G|Sphenisciformes (Penguins)":["Orange","#FFBE7A"],"G|Accipitriformes & Falconiformes (Birds of Prey)":["Orange","#FFBE7A"],"G|Strigiformes (Owls)":["Orange","#FFBE7A"],"G|Apodiformes (Hummingbirds & Swifts)":["Orange","#FFBE7A"],"G|Psittaciformes & Relatives (Parrots, Toucans & Tropical Birds)":["Orange","#FFBE7A"],"G|Passeriformes (Songbirds & Perching Birds)":["Orange","#FFBE7A"],"G|Marsupialia (Marsupials)":["Brown","#B08968"],"G|Cingulata (Armadillos)":["Brown","#B08968"],"G|Pilosa (Sloths & Anteaters)":["Brown","#B08968"],"G|Moles, Shrews & Burrowers":["Brown","#B08968"],"G|Spiny Mammals (Hedgehogs, Porcupines & Echidnas)":["Brown","#B08968"],"G|Chiroptera (Bats)":["Brown","#B08968"],"G|Rodentia (Rodents)":["Brown","#B08968"],"G|Lagomorpha (Rabbits & Hares)":["Brown","#B08968"],"G|Simiiformes (Monkeys & Apes)":["Brown","#B08968"],"G|Hominini (Humans & Human-like)":["Brown","#B08968"],"G|Felidae (Cats)":["Brown","#B08968"],"G|Canidae (Dogs, Wolves & Foxes)":["Brown","#B08968"],"G|Ursidae (Bears)":["Brown","#B08968"],"G|Mustelidae & Relatives (Weasels, Otters, Mongooses & Skunks)":["Brown","#B08968"],"G|Pinnipedia (Seals, Sea Lions & Walruses)":["Light Blue","#CFE6F7"],"G|Tapiridae (Tapirs)":["Brown","#B08968"],"G|Equidae (Horses & Zebras)":["Brown","#B08968"],"G|Rhinocerotidae (Rhinos)":["Brown","#B08968"],"G|Proboscidea (Elephants)":["Brown","#B08968"],"G|Suidae (Pigs)":["Brown","#B08968"],"G|Hippopotamidae (Hippos)":["Brown","#B08968"],"G|Cetacea (Whales & Dolphins)":["Light Blue","#CFE6F7"],"G|Camelidae (Camels)":["Brown","#B08968"],"G|Giraffidae (Giraffes)":["Brown","#B08968"],"G|Cervidae (Deer)":["Brown","#B08968"],"G|Bovidae (Cattle, Sheep & Goats)":["Brown","#B08968"],"C|Folklore & Mythology":["Orchid","#C79BE0"],"S|Fairies, Nymphs & Goblins":["Lilac","#DCCBF2"],"S|Folklore Creatures":["Orchid","#C79BE0"],"S|Ghosts, Spirits & Undead":["Lilac","#DCCBF2"],"S|Dragons":["Orchid","#C79BE0"],"S|Legendary Birds (Phoenix & Thunderbird Legends)":["Orange","#FFBE7A"],"S|Extraterrestrials":["Lilac","#DCCBF2"],"C|Artifacts (Human-Made Things)":["Gray","#C9CDD2"],"S|Symbols & Glyphs":["Ivory","#FFF8E1"],"S|Everyday Objects":["Gray","#C9CDD2"],"S|Food & Culinary":["Peach","#FFD9C2"],"S|Buildings & Infrastructure":["Tan","#DCC6A0"],"S|Machines & Technology":["Steel","#B3C0CC"],"S|Waste & Pollution":["Olive","#C8C783"],"C|Future Paradox (Iron Pokémon)":["Steel","#B3C0CC"],"C|Ultra Beasts (From Beyond Space-Time)":["Magenta","#E79BD0"],"C|The Original One":["Ivory","#FFF8E1"],"C|Sinnoh Creation Trio (Time, Space & Antimatter)":["Ivory","#FFF8E1"]};
+const PART_INKS = {"I":["Gold","#9A6B00"],"II":["Purple","#6D3FB5"],"III":["Rust","#B5522A"],"IV":["Brown","#7A5230"],"V":["Green","#2E7D32"],"VI":["Steel","#4F6678"]};
 function labelColorFor(row){
   try{
     if(!row || !taxNewActive() || (STATE.settings && STATE.settings.labelColors === 'off')) return null;
-    if(row.type !== 'CATEGORY LABEL' && row.type !== 'SUBCATEGORY LABEL' && row.type !== 'ROW LABEL') return null;
-    const c = CAT_COLORS[row.category]; if(!c) return null;
-    return { name:c[0], hex:c[1], text: c[0] === 'Black' ? '#fff' : '#111' };
+    const lv = row.type === 'CATEGORY LABEL' ? 'C' : row.type === 'SUBCATEGORY LABEL' ? 'S' : row.type === 'ROW LABEL' ? 'G' : null;
+    if(!lv){
+      if(row.type === 'GROUP LABEL'){ const m = /^(I|II|III|IV|V|VI)\./.exec(row.display || ''); const ink = m && PART_INKS[m[1]]; if(ink) return { name:'White paper, ' + ink[0].toLowerCase() + ' ink', hex:'#FFFFFF', text:ink[1] }; }
+      return null;
+    }
+    const c = LABEL_COLORS[lv + '|' + row.display] || (lv !== 'C' ? LABEL_COLORS['C|' + row.category] : null); if(!c) return null;
+    return { name:c[0], hex:c[1], text:'#111' };
   }catch(e){ return null; }
 }
 const labelColorStyle = lc => lc ? `style="background:${lc.hex};--lc-text:${lc.text};color:${lc.text};"` : '';
@@ -9586,6 +9644,17 @@ function taxNewRefresh(){
     }
     else { sp.so = 100000 + (typeof sp.dex === 'number' ? sp.dex : 0); sp.deep = []; }
   });
+  if(!on) return;
+  let n = 0;
+  SPECIES.forEach(sp => {
+    if(NEWTAX.by.get(sp.name)) return;
+    const here = SPECIES.filter(x => x !== sp && NEWTAX.by.get(x.name) && x.group === sp.group && x.category === sp.category && x.subcategory === sp.subcategory);
+    let kin = sp.baseSpecies ? here.filter(x => (x.baseSpecies || x.name) === sp.baseSpecies) : [];
+    if(!kin.length) kin = here.filter(x => x.evoFamily === sp.evoFamily);
+    if(!kin.length) return;
+    const last = kin.reduce((a,b) => b.so > a.so ? b : a);
+    sp.so = last.so + 0.001 * (++n); sp.deep = (last.deep || []).slice();
+  });
 }
 function taxNewPreview(){
   const kG = GROUP_ORDER, kC = CATEGORY_ORDER, kS = SUBCATEGORY_ORDER, kR = ROW_CLUSTERS, kO = LAYOUT_OPTS;
@@ -9673,7 +9742,7 @@ function openLayoutOptions(){
     <div class="lay-sel"><label>Where each one starts</label>${sel('deepRows', LAYOUT_OPTS.deepRows !== false ? '1' : '0', [['1','On a new row'],['0','Keep flowing, no new row']])}</div>
     <div class="lay-sel"><label>Label cards</label>${sel('deepLabels', LAYOUT_OPTS.deepLabels || 'deepest', [['deepest','One card (the deepest level)'],['all','One card for each new level'],['none','No label cards']])}</div>
     <div class="section-title">Label card colors</div>
-    <div class="lay-sel"><label>Color the label cards</label>${sel('labelColors', STATE.settings.labelColors === 'off' ? 'off' : 'on', [['on','By category (matches the sleeve list)'],['off','No colors']])}</div>
+    <div class="lay-sel"><label>Color the label cards</label>${sel('labelColors', STATE.settings.labelColors === 'off' ? 'off' : 'on', [['on','By group (matches the sleeve list)'],['off','No colors']])}</div>
     <div class="section-title">Special forms</div>
     <div class="lay-sel"><label>Mega Evolutions</label>${sel('mega', FP.mega || 'inline', sp3)}</div>
     <div class="lay-sel"><label>Gigantamax</label>${sel('gmax', FP.gmax || 'inline', sp3)}</div>
