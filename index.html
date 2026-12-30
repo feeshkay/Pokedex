@@ -3700,7 +3700,7 @@ function funStatsHTML(){
     <div class="section-title">Fun stats</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin-bottom:18px;">
       ${panel('Highlights', row('Card of the day', name(spot) + ' · ' + esc(spot.set||'')) + row('Next milestone', fmtInt(next - total) + ' to ' + fmtInt(next) + ' cards') + row('Extra copies (trade pile)', fmtInt(extras)) + row('Pokémon with just one card', fmtInt(bySpecies.filter(x => x[1] === 1).length)) + row('Cards worth $10 or more', fmtInt(cards.filter(c => c.marketPrice >= 10).reduce((n,c) => n + c.quantity, 0))) + (dated.length ? row('First card added', name(dated[0]) + ' · ' + day(dated[0])) + row('Newest card', name(dated[dated.length-1]) + ' · ' + day(dated[dated.length-1])) : ''))}
-      ${panel('Most collected Pokémon', bars(bySpecies.slice(0,5)))}
+      ${panel('Most collected Pokémon', bars(bySpecies.slice(0,30)))}
       ${panel('Favorite types', bars(tally(c => info(c) && info(c).types).slice(0,6)))}
       ${panel('Finishes', bars(tally(c => c.variance || 'Regular').slice(0,6)))}
       ${panel('Rarities', bars(tally(c => c.rarity).slice(0,6)))}
@@ -8128,9 +8128,19 @@ function renderCollectrDiff(){
      4. the same set + number logged for two different Pokémon (a data slip to fix)
    ============================================================ */
 let dupView = 'pairs';
+function allDupes(){
+  const m = new Map();
+  STATE.collection.filter(c => c.quantity > 0).forEach(c => {
+    const k = [c.species||c.productName, c.set, c.cardNumber].join('|');
+    const g = m.get(k) || { name:c.species||c.productName, species:c.species, set:c.set, cardNumber:c.cardNumber, cards:[], qty:0 };
+    g.cards.push(c); g.qty += c.quantity; m.set(k, g);
+  });
+  return [...m.values()].filter(g => g.qty > 1);
+}
 function renderDuplicates(){
   const fi = finishInfo();
   const views = [
+    ['all', 'All duplicates', allDupes().length],
     ['pairs',  'Regular + foil',   fi.pairs.length],
     ['holo',   'Holo + reverse',   fi.holoRev.length],
     ['exact',  'Exact copies',     fi.exact.length],
@@ -8173,7 +8183,12 @@ function renderDuplicates(){
         </div>`;
   };
   let intro = '', body = '';
-  if(dupView === 'pairs'){
+  if(dupView === 'all'){
+    const groups = sortGroups(allDupes());
+    intro = `Every card you own more than once, in any finish. ${fmtInt(groups.length)} cards.`;
+    body = groups.length ? groups.map(g => `<div class="card pair-card">${head(g)}${g.cards.map(c => line(c,false)).join('')}</div>`).join('')
+      : `<div class="emptystate card">${ICONS.empty}<h3>No duplicates</h3></div>`;
+  } else if(dupView === 'pairs'){
     const groups = sortGroups(fi.pairs);
     const nLow = groups.reduce((a,g) => a + g.regulars.length, 0);
     intro = `You own a regular copy and a foil copy of the same card. The regular copies are marked in red so you can find and delete them (in Collectr, or with Remove here). Foil copies are never touched.`;
@@ -11296,6 +11311,68 @@ function check(){
  if(fresh.length)setTimeout(()=>toast('🎉 Completed '+fresh.slice(0,3).join(', ')+(fresh.length>3?' and more':'')+'!',5000),1500);
 }
 let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(check,300)}).observe(document.body,{childList:true,subtree:true});check();
+})();
+</script>
+<style>
+.kdhome{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:10px}.kdhome .btn{padding:16px;justify-content:center}
+.kdstrip{display:flex;gap:8px;overflow-x:auto;margin:10px 0 14px}.kdstrip button,.kd33 button{border:0;background:none;padding:0;cursor:pointer;flex:none}
+.kdstrip img{width:72px}.kd33{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}.kd33>*{aspect-ratio:5/7;border:1px dashed var(--line);border-radius:6px;font-size:11px;color:inherit}.kd33 img{width:100%;height:100%;object-fit:contain}
+.kdgrid .cardlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.kdgrid .cardrow{flex-direction:column;align-items:center;text-align:center}
+</style>
+<script>
+(function(){
+const get=k=>{try{return localStorage.getItem(k)}catch(e){return null}},set=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const mk=(t,c,x)=>{const e=document.createElement(t);e.className=c||'';if(x)e.textContent=x;return e};
+const btn=(t,f,box)=>{const b=mk('button','btn',t);b.onclick=f;box.append(b);return b};
+const own=()=>STATE.collection.filter(c=>c.quantity>0),sp=c=>speciesByName.get(c.species)||{};
+const crumb=c=>taxBreadcrumb(speciesByName.get(c.species));
+const paradox=/^(Great Tusk|Scream Tail|Brute Bonnet|Flutter Mane|Slither Wing|Sandy Shocks|Iron |Roaring Moon|Walking Wake|Gouging Fire|Raging Bolt|Koraidon|Miraidon|Donphan|Jigglypuff|Amoonguss|Misdreavus|Volcarona|Magneton|Delibird|Tyranitar|Hariyama|Hydreigon|Salamence|Suicune|Virizion|Entei|Raikou|Cobalion|Terrakion|Cyclizar|Gardevoir|Gallade)/;
+const tags=()=>STATE.settings.tags=STATE.settings.tags||{};
+const THEMES={
+'Sleepy time':0,'Snack break':0,'Weather and sky':0,'Friends':0,
+'Under the sea':c=>/fish|shark|marine|seahorse|jelly|mollus|starfish/i.test(crumb(c)),
+'Good dogs':c=>/dogs|foxes/i.test(crumb(c))||sp(c).evoFamily===(speciesByName.get('Eevee')||{}).evoFamily,
+'Then and now':c=>paradox.test(c.species||''),
+'Home regions':c=>/^(Alolan|Galarian|Hisuian|Paldean) /.test(c.species||''),
+'Favorite artists':0,'Family stories':0};
+function cardsFor(n){
+ const all=own(),added=new Set(tags()[n]||[]),f=THEMES[n];let list=all.filter(c=>added.has(c.id)||(f&&f(c)));
+ list.sort((a,b)=>String(a.species).localeCompare(String(b.species)));
+ const groups=[];
+ if(n==='Favorite artists'){const m={};all.forEach(c=>{const a=fxInfo(c).artist;if(a&&a!=='Unknown')(m[a]=m[a]||[]).push(c)});Object.values(m).sort((a,b)=>b.length-a.length).slice(0,6).forEach(g=>groups.push([g.slice(0,18),9]))}
+ else if(n==='Family stories'){const have=new Map(all.map(c=>[c.species,c])),fam={};SPECIES.forEach(x=>{if(!x.baseSpecies)(fam[x.evoFamily]=fam[x.evoFamily]||[]).push(x)});Object.values(fam).forEach(g=>{if(g.length>1&&g.every(x=>have.has(x.name)))groups.push([g.sort((a,b)=>(a.evoStage||0)-(b.evoStage||0)).map(x=>have.get(x.name)),3])})}
+ if(!groups.length)return list.concat(list.length?[]:[]);
+ const out=[];groups.forEach(([g,size])=>{out.push(...g);while(out.length%size)out.push(null)});
+ const extra=list.filter(c=>added.has(c.id));return out.concat(extra);
+}
+const modal=t=>{openModal(t,'<div id="kdth"></div>','');return document.getElementById('kdth')};
+function themes(){const box=modal('Themed binders');Object.keys(THEMES).forEach(n=>{const k=cardsFor(n).filter(Boolean).length;btn(n+' ('+k+')',()=>book(n,0),box).style.cssText='display:block;width:100%;margin-bottom:8px'})}
+function book(n,p){
+ const list=cardsFor(n),pages=Math.max(1,Math.ceil(list.length/9)),box=modal(n+', page '+(p+1)+' of '+pages),g=mk('div','kd33');
+ for(let i=0;i<9;i++){const c=list[p*9+i];if(!c){g.append(mk('div'));continue}
+  const b=btn('',()=>{closeModal();fxCardModal(c.id)},g);b.className='';const im=fxInfo(c).img;if(im){const m=mk('img');m.src=im;m.alt=c.species||c.productName;m.loading='lazy';b.append(m)}else b.textContent=c.species||c.productName}
+ box.append(g);if(!list.length)box.append(mk('p','','Nothing here yet. Open a card and tap "'+n+'" to add it.'));
+ if(p>0)btn('Previous',()=>book(n,p-1),box);if(p<pages-1)btn('Next',()=>book(n,p+1),box);btn('All themes',themes,box);
+}
+const card=fxCardModal;fxCardModal=id=>{card(id);const t=document.getElementById('fxStoryText');if(!t||!STATE.collection.some(c=>c.id===id))return;
+ const w=mk('div','field');w.append(mk('label','','Add to themed binders'));
+ Object.keys(THEMES).forEach(n=>{const has=()=>(tags()[n]||[]).includes(id);const b=btn('',()=>{const a=tags()[n]=tags()[n]||[];has()?a.splice(a.indexOf(id),1):a.push(id);persist('settings');paint()},w);const paint=()=>{b.textContent=(has()?'✓ ':'')+n;b.classList.toggle('accent',has())};paint()});
+ t.closest('.field').after(w)};
+const go=r=>{const b=mk('button');b.dataset.nav=r;document.body.append(b);b.click();b.remove()};
+const size=()=>document.body.style.zoom=get('kd.big')?'1.15':'';
+function home(){
+ const k=document.querySelector('.kpirow');
+ if(k&&!document.querySelector('.kdhome')){const h=mk('div'),g=mk('div','kdhome'),s=mk('div','kdstrip');h.append(g,mk('b','','Recently added'),s);
+  btn('Binder',()=>go('binder'),g);btn('Search',()=>{go('collection');setTimeout(()=>document.querySelector('input[type=search]')?.focus(),200)},g);btn('Wishlist',()=>go('wants'),g);btn('Add cards',()=>go('import'),g);btn('Themed binders',themes,g);
+  btn(get('kd.big')?'Normal text':'Larger text',e=>{set('kd.big',get('kd.big')?'':'1');size();e.target.textContent=get('kd.big')?'Normal text':'Larger text'},g);
+  own().filter(c=>fxInfo(c).img&&c.dateAdded).sort((a,b)=>new Date(b.dateAdded)-new Date(a.dateAdded)).slice(0,12).forEach(c=>{const b=btn('',()=>fxCardModal(c.id),s);b.className='';const m=mk('img');m.src=fxInfo(c).img;m.alt=c.species||c.productName;b.append(m)});
+  k.parentNode.prepend(h)}
+ const list=document.querySelector('.cardrow[data-card]')?.closest('.cardlist');
+ if(list&&!document.querySelector('.kdview')){const root=list.parentNode,on=()=>!!get('kd.grid');const b=mk('button','btn kdview');const paint=()=>{b.textContent=on()?'List view':'Picture grid';root.classList.toggle('kdgrid',on())};
+  b.onclick=()=>{set('kd.grid',on()?'':'1');paint()};list.before(b);paint();
+  list.querySelectorAll('.cardrow[data-card]').forEach(r=>{if(r.querySelector('img'))return;const c=STATE.collection.find(x=>String(x.id)===r.dataset.card),im=c&&fxInfo(c).img;if(im){const m=mk('img');m.src=im;m.loading='lazy';m.alt='';m.style.width='72px';r.prepend(m)}})}
+}
+let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(home,100)}).observe(document.body,{childList:true,subtree:true});size();home();
 })();
 </script>
 </body>
