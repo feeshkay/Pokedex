@@ -1034,6 +1034,27 @@ function layoutRuns(list){
   });
   return runs;
 }
+var PAGE_STARTS = {};
+const breakKey = r => r.type === 'POKÉMON' ? 'P::' + r.display : (r.key || r.type + '::' + r.display);
+function openPageBreakModal(){
+  const rows = (binderByPage.get(binderPage) || []).filter(r => r.type !== 'BLANK').slice().sort((a,b) => a.n - b.n);
+  const marks = () => (STATE.settings.pageStarts || {});
+  openModal(`Page ${binderPage}: move to next page`, `
+    <p style="font-size:13px;margin-bottom:10px;">Choose the first card of the section you want to move. It and everything after it shift along. Nothing else changes its rules.</p>
+    ${rows.map((r,i) => { const on = !!marks()[breakKey(r)]; return `<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);">
+      <span style="font-size:13px;">${esc(STATE.labelOverrides[r.key] || r.display || r.labelLevel)}${r.type !== 'POKÉMON' ? ' (label)' : ''}</span>
+      ${on || r.n > 1 ? `<button class="btn sm ${on?'accent':''}" data-pb="${i}">${on ? 'Undo' : 'Start next page here'}</button>` : ''}
+    </div>`; }).join('')}
+  `, `<button class="btn ghost" data-action="close-modal">Close</button>`);
+  $$('[data-pb]').forEach(btn => btn.addEventListener('click', () => {
+    const r = rows[+btn.dataset.pb], k = breakKey(r), m = Object.assign({}, marks());
+    const undo = !!m[k]; if(undo) delete m[k]; else m[k] = true;
+    STATE.settings.pageStarts = m; persist('settings'); rebuildBinder(); closeModal();
+    if(!undo){ const moved = BINDER.find(x => breakKey(x) === k); if(moved) binderPage = moved.page; }
+    toast(undo ? 'Page break removed.' : `Moved to page ${binderPage}.`);
+    location.hash = '#/binder/' + binderPage; render();
+  }));
+}
 function computeBinderLayout(species){
   const byPath = new Map();
   for(const s of species){
@@ -1045,6 +1066,8 @@ function computeBinderLayout(species){
   let slot = 0, pocket = 0, page = 1;
   let lastGroup=null,lastCat=null,lastSub=null, vert=false;
   function place(row){
+    // A one-off page break you chose: only this item (and what follows it) moves to the next page.
+    if(PAGE_STARTS[breakKey(row)]) padToNextPage();
     slot++; pocket++;
     let pageBreak=null;
     if(pocket>9){ pocket=1; page++; pageBreak='NEW PAGE'; }
@@ -1333,6 +1356,7 @@ function rebuildBinder(){
   try{ ROW_CLUSTERS = (STATE.settings && STATE.settings.rowClusters) || {}; }catch(e){}
   try{ syncLayoutOpts(); arrSecCache = null; _evoNextMap = null; }catch(e){}
   try{ followFamily(); }catch(e){ console.error(e); }
+  try{ PAGE_STARTS = (STATE.settings && STATE.settings.pageStarts) || {}; }catch(e){}
   BINDER = computeBinderLayout(SPECIES);
   rebuildBinderIndexes();
   try{ trackPlacementChanges(); }catch(e){}
@@ -3162,6 +3186,7 @@ document.addEventListener('click', (e) => {
   if(editFamBtn){ openFamilyEditor(editFamBtn.dataset.fam); return; }
   const famRemoveBtn = e.target.closest('[data-action="fam-remove-member"]');
   if(famRemoveBtn){ removeFamilyMember(famRemoveBtn.dataset.species, famRemoveBtn.dataset.fam); return; }
+  if(e.target.closest('[data-action="page-break"]')){ openPageBreakModal(); return; }
   const addVarBtn = e.target.closest('[data-action="add-variant"]');
   if(addVarBtn){ openAddVariantModal(addVarBtn.dataset.species); return; }
   const addSpBtn = e.target.closest('[data-action="open-add-species"]');
@@ -6089,6 +6114,7 @@ function renderBinder(args){
         <button class="btn" data-action="open-add-species">${ICONS.plus} Add Pokémon</button>
         <button class="btn ${binderArrange?'accent':''}" data-k2="arr-toggle">${ICONS.move||''} ${binderArrange?'Done arranging':'Arrange'}</button>
         <button class="btn" data-k2="lay-open">Layout</button>
+        <button class="btn" data-action="page-break">Move to next page</button>
         <button class="btn ${binderEditMode?'accent':''}" data-action="toggle-binder-edit">${ICONS.edit} ${binderEditMode?'Done editing labels':'Edit labels'}</button>
       </div>
     </div>
