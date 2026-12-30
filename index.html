@@ -11287,6 +11287,8 @@ function stat(panel,t){
  }
  if(!list)return;
  const box=modal(esc(key)+' ('+list.length+')');let at=0;
+ const gen=/generation/i.test(title),need=gen?SPECIES.filter(x=>!x.baseSpecies&&String(x.generation)===key&&!count[x.name]&&!STATE.manualOwned[x.name]).map(x=>x.name):/one away/i.test(title)&&list.length?[(panel.textContent.split(key+'need ')[1]||'').trim()].concat(SPECIES.map(x=>x.name)).filter((n,i,a)=>i>0&&a[0].startsWith(n)).sort((a,b)=>b.length-a.length).slice(0,1):[];
+ if(need.length){const h=document.createElement('b');h.textContent='Still need ('+need.length+'). Tap one to add to your want list:';box.append(h);need.forEach(n=>btn(n,()=>{},box).dataset.shop=n)}
  const more=()=>{box.querySelector('.kdmore')?.remove();list.slice(at,at+=60).forEach(c=>btn(label(c),()=>{closeModal();fxCardModal(c.id)},box));if(at<list.length)btn('Show more',more,box).classList.add('kdmore')};more();
 }
 const ask=confirmAction;confirmAction=(msg,yes,u)=>ask(msg,yes,u||(/delete|remove|move|merge|clear/i.test(msg)?'Done.':u));
@@ -11329,7 +11331,7 @@ const crumb=c=>taxBreadcrumb(speciesByName.get(c.species));
 const paradox=/^(Great Tusk|Scream Tail|Brute Bonnet|Flutter Mane|Slither Wing|Sandy Shocks|Iron |Roaring Moon|Walking Wake|Gouging Fire|Raging Bolt|Koraidon|Miraidon|Donphan|Jigglypuff|Amoonguss|Misdreavus|Volcarona|Magneton|Delibird|Tyranitar|Hariyama|Hydreigon|Salamence|Suicune|Virizion|Entei|Raikou|Cobalion|Terrakion|Cyclizar|Gardevoir|Gallade)/;
 const tags=()=>STATE.settings.tags=STATE.settings.tags||{};
 const THEMES={
-'Sleepy time':0,'Snack break':0,'Weather and sky':0,'Friends':0,
+'Sleepy time':0,'Snack break':0,'Weather and sky':0,'Friends':0,'Rainbows':0,
 'Under the sea':c=>/fish|shark|marine|seahorse|jelly|mollus|starfish/i.test(crumb(c)),
 'Good dogs':c=>/dogs|foxes/i.test(crumb(c))||sp(c).evoFamily===(speciesByName.get('Eevee')||{}).evoFamily,
 'Then and now':c=>paradox.test(c.species||''),
@@ -11373,6 +11375,67 @@ function home(){
   list.querySelectorAll('.cardrow[data-card]').forEach(r=>{if(r.querySelector('img'))return;const c=STATE.collection.find(x=>String(x.id)===r.dataset.card),im=c&&fxInfo(c).img;if(im){const m=mk('img');m.src=im;m.loading='lazy';m.alt='';m.style.width='72px';r.prepend(m)}})}
 }
 let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(home,100)}).observe(document.body,{childList:true,subtree:true});size();home();
+})();
+</script>
+<script>
+(function(){
+const mk=(t,c,x)=>{const e=document.createElement(t);e.className=c||'';if(x)e.textContent=x;return e};
+const btn=(t,f,box)=>{const b=mk('button','btn',t);b.onclick=f;b.style.margin='0 6px 6px 0';box.append(b);return b};
+const modal=t=>{openModal(t,'<div id="kdl"></div>','');return document.getElementById('kdl')};
+const lists=()=>STATE.settings.lists=STATE.settings.lists||[],save=()=>persist('settings');
+const own=()=>STATE.collection.filter(c=>c.quantity>0);
+const num=v=>String(v||'').split('/')[0].replace(/^0+/,'').toLowerCase(),low=v=>String(v||'').toLowerCase();
+const names=()=>SPECIES.map(x=>x.name).sort((a,b)=>b.length-a.length);
+function match(line){
+ const l=low(line),n=names().find(x=>l.includes(low(x))),m=line.match(/\b([A-Z]{0,4}\d+)\/[A-Z]{0,4}\d+\b|#\s*(\w+)|\b([A-Z]{2,4}\d+)\b/),no=m?num(m[1]||m[2]||m[3]):'';
+ if(!n)return {hits:[]};
+ let hits=own().filter(c=>c.species===n&&(!no||num(c.cardNumber)===no));
+ const inSet=hits.filter(c=>c.set&&l.includes(low(c.set)));
+ return {name:n,no,hits:inSet.length?inSet:hits};
+}
+const lineFor=c=>[c.species||c.productName,c.cardNumber?'#'+c.cardNumber:'',c.set].join(' ');
+function all(){
+ const box=modal('My binders');
+ lists().forEach(b=>{const have=b.items.filter(i=>match(i).hits.length).length;btn(b.name+' ('+have+' of '+b.items.length+')',()=>open(b,0),box)});
+ box.append(mk('hr'));
+ const n=mk('input'),t=mk('textarea');n.placeholder='New binder name';t.placeholder='Optional: paste a card list, one per line, e.g. Snorlax 143/165 151';t.rows=6;n.style.width=t.style.width='100%';box.append(n,t);
+ btn('Create binder',()=>{if(!n.value.trim())return toast('Name the binder first.');const b={id:Date.now(),name:n.value.trim(),items:t.value.split('\n').map(x=>x.trim()).filter(Boolean)};lists().push(b);save();open(b,0)},box);
+}
+function open(b,p){
+ const pages=Math.max(1,Math.ceil(b.items.length/9));p=Math.min(p,pages-1);
+ const have=b.items.filter(i=>match(i).hits.length).length,box=modal(esc(b.name)),g=mk('div','kd33');
+ box.append(mk('p','','Have '+have+', need '+(b.items.length-have)+'. Page '+(p+1)+' of '+pages+'.'),g);
+ b.items.slice(p*9,p*9+9).forEach((line,i)=>{const h=match(line).hits[0],x=btn('',()=>item(b,p*9+i),g);x.className='';x.style.margin=0;
+  const src=h&&fxInfo(h).img;if(src){const im=mk('img');im.src=src;im.alt=line;x.append(im,mk('span','','✓'));x.style.boxShadow='0 3px 10px #0007'}else x.textContent=(h?'✓ ':'Need: ')+line});
+ if(p>0)btn('Previous',()=>open(b,p-1),box);if(p<pages-1)btn('Next',()=>open(b,p+1),box);
+ btn('All binders',all,box);btn('Delete binder',()=>confirmAction('Delete the binder “'+esc(b.name)+'”? Your cards stay.',()=>{STATE.settings.lists=lists().filter(x=>x.id!==b.id);save()},'Binder deleted.'),box);
+}
+function item(b,i){
+ const line=b.items[i],m=match(line),box=modal(esc(line));
+ const used=m.hits.length?lists().filter(l=>l.items.some(x=>match(x).hits.some(c=>c.id===m.hits[0].id))).length:0,q=m.hits.reduce((a,c)=>a+c.quantity,0);
+ box.append(mk('p','',m.hits.length?'You have '+q+'. Used in '+used+' of these binders.'+(used>q?' That is more binders than copies.':''):'You still need this.'));
+ if(m.hits[0])btn('View my card',()=>{closeModal();fxCardModal(m.hits[0].id)},box);
+ else if(m.name)btn('Find cards to buy',()=>{},box).dataset.shop=m.name;
+ lists().filter(l=>l!==b).forEach(l=>{btn('Move to '+l.name,()=>{l.items.push(b.items.splice(i,1)[0]);save();open(b,0)},box);btn('Copy to '+l.name,()=>{l.items.push(line);save();open(b,0)},box)});
+ btn('Remove from this binder',()=>{const s=captureUndo();b.items.splice(i,1);save();offerUndo('Removed.',s);open(b,0)},box);btn('Back',()=>open(b,Math.floor(i/9)),box);
+}
+const card=fxCardModal;fxCardModal=id=>{card(id);const t=document.getElementById('fxStoryText'),c=STATE.collection.find(x=>x.id===id);if(!t||!c||!lists().length)return;
+ const w=mk('div','field');w.append(mk('label','','Put in my binders'));const line=lineFor(c);
+ lists().forEach(l=>{const x=btn('',()=>{const i=l.items.indexOf(line);i<0?l.items.push(line):l.items.splice(i,1);save();paint()},w);const paint=()=>x.textContent=(l.items.includes(line)?'✓ ':'')+l.name;paint()});
+ t.closest('.field').after(w)};
+function got(){
+ let L;try{L=wList()}catch(e){return}
+ const log=STATE.settings.got||{};let changed=false;
+ L.forEach(w=>{if(!log[w.id]&&own().some(c=>num(c.cardNumber)===num(w.num)&&low(c.set)===low(w.set)&&low(w.name).includes(low(c.species||c.productName)))){log[w.id]={name:w.name,set:w.set,day:new Date().toLocaleDateString()};changed=true}});
+ if(changed){STATE.settings.got=log;save()}
+}
+function home(){
+ const h=document.querySelector('.kdhome');if(!h||h.querySelector('.kdmine'))return;got();
+ btn('My binders',all,h).classList.add('kdmine');
+ const n=Object.keys(STATE.settings.got||{}).length;
+ btn('Wishlist finds: '+n,()=>{const box=modal('Wishlist cards you now have');Object.values(STATE.settings.got||{}).forEach(x=>box.append(mk('p','',x.name+', '+x.set+' (noted '+x.day+')')));if(!n)box.append(mk('p','','None yet.'))},h);
+}
+let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(home,200)}).observe(document.body,{childList:true,subtree:true});home();
 })();
 </script>
 </body>
