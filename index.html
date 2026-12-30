@@ -844,6 +844,11 @@ a.btn, a.btn:hover{text-decoration:none;}
 .browse-row .set{flex:1;min-width:120px;}
 .linklike{background:none;border:0;padding:0;font:inherit;font-weight:600;color:var(--brass);cursor:pointer;text-align:left;}
 .dc-kind{cursor:pointer;} .dc-kind.active{background:var(--brass-soft);}
+.pocket.has-scan .pocket-scan{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;}
+.pocket.has-scan .pocket-overlay{justify-content:flex-end;background:none;}
+.pocket.has-scan .pocket-overlay .top,.pocket.has-scan .pocket-overlay .body{display:none;}
+.pocket.has-scan .pocket-overlay .foot{background:rgba(255,255,255,.85);color:#111;border-radius:6px;}
+.pocket .shop-btn{position:absolute;top:24px;right:3px;z-index:4;width:28px;height:28px;border-radius:50%;border:1px solid #999;background:rgba(255,255,255,.9);font-size:13px;padding:0;cursor:pointer;}
 </style>
 <style>.pocket.has-art .lv,.pocket.has-art .nm,.pocket.has-art .dc-lines{color:#fff!important;text-shadow:0 1px 3px #000}.pocket.label.has-color:not(.has-art) .lv,.pocket.label.has-color:not(.has-art) .nm,.pocket.label.has-color:not(.has-art) .dc-lines{color:var(--lc-text)!important}</style>
 </head>
@@ -3486,6 +3491,185 @@ wireSpeciesSearchInput($('#globalSearch'), $('#globalSearchDropdown'));
 /* ============================================================
    Dashboard
    ============================================================ */
+/* ---- Card pictures, artists, stories, Top 10 and collection over time ---- */
+const fxKey = c => [c.set, c.cardNumber, c.productName || c.species, c.variance].join('|').toLowerCase();
+const fxInfo = c => ((STATE.settings.cardInfo || {})[fxKey(c)]) || {};
+const fxStory = c => ((STATE.settings.stories || {})[fxKey(c)]) || '';
+const fxNorm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const fxNum = x => String(x || '').split('/')[0].trim().replace(/^0+(?=.)/, '');
+const fxImg = (src, w) => `<img src="${esc(src)}" alt="" loading="lazy" style="width:${w}px;max-width:100%;border-radius:6px;">`;
+function fxSet(field, c, val){ const o = STATE.settings[field] = STATE.settings[field] || {}; if(val) o[fxKey(c)] = val; else delete o[fxKey(c)]; persist('settings'); }
+let fxBusy = false;
+async function fxFetch(){
+  if(fxBusy) return; fxBusy = true;
+  const todo = STATE.collection.filter(c => !fxInfo(c).artist && fxNum(c.cardNumber));
+  let found = 0, i = 0;
+  try{
+    for(const c of todo){
+      toast(`Getting card pictures: ${++i} of ${todo.length}`);
+      const name = String(c.productName || c.species || '').replace(/\s*(\(.*|\s-\s.*)$/, '').replace(/"/g, '');
+      const q = encodeURIComponent(`name:"${name}" number:"${fxNum(c.cardNumber)}"`);
+      const r = await fetchJSONTimeout('https://api.pokemontcg.io/v2/cards?q=' + q + '&select=name,artist,images,set', 20000);
+      const set = fxNorm(c.set), hits = (r && r.data) || [];
+      // Only accept a card from the same set, so a wrong picture is never guessed.
+      const hit = hits.find(h => fxNorm(h.set.name) === set) || hits.find(h => set.includes(fxNorm(h.set.name)));
+      if(hit){ fxSet('cardInfo', c, { img: fxInfo(c).img || (hit.images && hit.images.small), artist: hit.artist || 'Unknown' }); found++; }
+      await new Promise(res => setTimeout(res, 2100));
+    }
+    toast(`Done. Found ${found} of ${todo.length}.`);
+  }catch(e){ toast(`Stopped after finding ${found}. Press the button again later.`); }
+  fxBusy = false; render();
+}
+function fxCardModal(id){
+  const c = STATE.collection.find(x => x.id === id); if(!c) return;
+  const i = fxInfo(c);
+  openModal(esc(c.species || c.productName), `
+    <div style="text-align:center;">${i.img ? fxImg(i.img, 240) : '<p>No picture yet.</p>'}${i.artist ? `<p style="font-size:12px;">Art by ${esc(i.artist)}</p>` : ''}</div>
+    <div class="field"><label>Card story (gift, trade, lucky pack…)</label><textarea id="fxStoryText" rows="3" maxlength="500" style="width:100%;">${esc(fxStory(c))}</textarea></div>
+    <div class="field"><label>Use my own photo</label><input type="file" id="fxPhoto" accept="image/*"></div>
+  `, `<button class="btn ghost" data-action="close-modal">Cancel</button><button class="btn accent" id="fxSave">Save</button>`);
+  let photo = null;
+  $('#fxPhoto').addEventListener('change', e => {
+    const f = e.target.files[0]; if(!f) return;
+    const im = new Image(), url = URL.createObjectURL(f);
+    im.onload = () => { const cv = document.createElement('canvas'); cv.width = 245; cv.height = Math.round(245 * im.height / im.width); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); photo = cv.toDataURL('image/jpeg', .7); URL.revokeObjectURL(url); toast('Photo ready. Press Save.'); };
+    im.src = url;
+  });
+  $('#fxSave').addEventListener('click', () => {
+    fxSet('stories', c, $('#fxStoryText').value.trim());
+    if(photo) fxSet('cardInfo', c, Object.assign({}, fxInfo(c), { img: photo }));
+    closeModal(); render();
+  });
+}
+function fxExtrasHTML(){
+  const cards = STATE.collection.filter(c => c.quantity > 0), wants = wList();
+  const panel = (t, b) => `<div class="panel" style="margin-bottom:18px;"><div class="section-title" style="margin-top:0;">${t}</div>${b}</div>`;
+  const line = (a, b) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--line);font-size:13px;"><span>${a}</span><span style="text-align:right;">${b}</span></div>`;
+
+  // Top 10, with a celebration when a wanted card shows up in the collection.
+  const have = w => cards.some(c => fxNum(c.cardNumber) === fxNum(w.num) && fxNorm(c.set).includes(fxNorm(w.set)));
+  const top = wants.filter(w => w.top).sort((a,b) => a.top - b.top);
+  const got = top.filter(have);
+  const topBody = (got.length ? `<p style="font-weight:700;">🎉 You got it: ${got.map(w => esc(w.name)).join(', ')}!</p>` : '')
+    + top.map((w,n) => line(`${n+1}. ${w.img ? fxImg(w.img, 36) : ''} ${esc(w.name)} · ${esc(w.set)}`, `<button class="btn sm ghost" data-fx="up" data-id="${esc(w.id)}" aria-label="Move up">↑</button> <button class="btn sm ghost" data-fx="drop" data-id="${esc(w.id)}" aria-label="Remove">✕</button>`)).join('')
+    + (top.length < 10 ? (wants.some(w => !w.top) ? `<select id="fxAdd" style="margin-top:8px;max-width:100%;"><option value="">Add from your Want list…</option>${wants.filter(w => !w.top).map(w => `<option value="${esc(w.id)}">${esc(w.name)} · ${esc(w.set)}</option>`).join('')}</select>` : (wants.length ? '' : '<p style="font-size:13px;">Add cards to your Want list, then pick your favorites here.</p>')) : '');
+
+  const artists = {}; cards.forEach(c => { const a = fxInfo(c).artist; if(a && a !== 'Unknown') artists[a] = (artists[a]||0) + c.quantity; });
+  const art = Object.entries(artists).sort((a,b) => b[1]-a[1]).slice(0,6).map(([a,n]) => line(esc(a), n)).join('') || '<p style="font-size:13px;">Press “Get card pictures” to fill this in.</p>';
+  const album = cards.filter(c => fxInfo(c).img).map(c => `<button data-fx="card" data-id="${esc(c.id)}" style="border:0;background:none;padding:0;cursor:pointer;">${fxImg(fxInfo(c).img, 90)}</button>`).join('');
+  const stories = cards.filter(fxStory).map(c => line(`<b>${esc(c.species || c.productName)}</b><br>${esc(fxStory(c))}`, `<button class="btn sm ghost" data-fx="card" data-id="${esc(c.id)}">Open</button>`)).join('') || '<p style="font-size:13px;">Tap a card picture in your Collection to add its story.</p>';
+
+  // Over time: card count comes from the dates added; value is recorded from today on.
+  const today = new Date().toISOString().slice(0,10);
+  const snaps = STATE.settings.snapshots = STATE.settings.snapshots || {};
+  const value = Math.round(cards.reduce((n,c) => n + c.marketPrice * c.quantity, 0));
+  if(cards.length && snaps[today] !== value){ snaps[today] = value; persist('settings'); }
+  const months = {}; cards.forEach(c => { const m = String(c.dateAdded||'').slice(0,7); if(m) months[m] = (months[m]||0) + c.quantity; });
+  let run = 0; const counts = Object.keys(months).sort().map(m => [m, run += months[m]]);
+  const chart = (pts, fmt) => { if(pts.length < 2) return `<p style="font-size:13px;">${pts.length ? esc(pts[0][0]) + ': ' + fmt(pts[0][1]) + '. The line appears once there is more history.' : 'Nothing yet.'}</p>`;
+    const max = Math.max(...pts.map(p => p[1]), 1);
+    return `<svg viewBox="0 0 300 80" style="width:100%;height:auto;"><polyline fill="none" stroke="currentColor" stroke-width="2" points="${pts.map((p,i) => (i/(pts.length-1)*296+2).toFixed(1) + ',' + (76 - p[1]/max*72).toFixed(1)).join(' ')}"/></svg>${line(esc(pts[0][0]) + ': ' + fmt(pts[0][1]), esc(pts[pts.length-1][0]) + ': ' + fmt(pts[pts.length-1][1]))}`; };
+
+  return `<p><button class="btn" data-fx="fetch">Get card pictures</button></p>`
+    + panel('My Top 10 wishlist', topBody)
+    + panel('Card album', album ? `<div style="display:flex;flex-wrap:wrap;gap:8px;max-height:420px;overflow:auto;">${album}</div>` : '<p style="font-size:13px;">No pictures yet.</p>')
+    + panel('Favorite artists', art) + panel('Card stories', stories)
+    + panel('Cards over time', chart(counts, fmtInt)) + panel('Value over time', chart(Object.keys(snaps).sort().map(d => [d, snaps[d]]), fmtMoney));
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-fx]'); if(!b) return;
+  const id = b.dataset.id, what = b.dataset.fx;
+  if(what === 'fetch') return fxFetch();
+  if(what === 'card') return fxCardModal(id);
+  const top = wList().filter(w => w.top).sort((a,b) => a.top - b.top), at = top.findIndex(w => w.id === id);
+  if(at < 0) return;
+  if(what === 'drop') delete top.splice(at,1)[0].top;
+  if(what === 'up' && at > 0) top.splice(at-1, 0, top.splice(at,1)[0]);
+  top.forEach((w,i) => w.top = i+1); persist('settings'); render();
+});
+document.addEventListener('change', e => {
+  if(e.target.id !== 'fxAdd') return;
+  const w = wList().find(x => x.id === e.target.value); if(!w) return;
+  w.top = wList().filter(x => x.top).length + 1; persist('settings'); render();
+});
+
+async function fxShop(species){
+  openModal(`Cards for ${esc(species)}`, `<div id="fxShop"><p>Looking for cards…</p></div>`, `<button class="btn ghost" data-action="close-modal">Close</button>`);
+  const box = $('#fxShop'), name = relRoot(species).replace(/"/g, '');
+  try{
+    // Load every page of results, not just the first.
+    const all = []; let page = 1, total = 1;
+    while(all.length < total){
+      const r = await fetchJSONTimeout('https://api.pokemontcg.io/v2/cards?q=' + encodeURIComponent('name:"' + name + '"') + '&orderBy=-set.releaseDate&pageSize=250&page=' + page++ + '&select=id,name,number,set,images,tcgplayer,artist', 30000);
+      const data = (r && r.data) || [];
+      if(!data.length) break;
+      all.push(...data); total = r.totalCount || all.length;
+      if(!box.isConnected) return;
+      box.innerHTML = `<p>Looking for cards… ${all.length} of ${total}</p>`;
+    }
+    const list = all.map(c => { const w = { id:c.id, name:c.name, num:c.number, set:c.set.name, img:c.images && c.images.small }; wApply(w, c); w.artist = c.artist || ''; return w; });
+    const paint = sort => {
+      if(sort) list.sort((a,b) => (a.m == null ? 1e9 : a.m) - (b.m == null ? 1e9 : b.m));
+      box.innerHTML = !list.length ? '<p>No cards found under this name.</p>' : `
+        <p><b>${list.length} cards found</b></p>
+        ${sort ? '' : '<p><button class="btn sm ghost" id="fxCheap">Cheapest first</button></p>'}
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;">${list.map((w,i) => `<div style="text-align:center;font-size:12px;">
+          ${w.img ? fxImg(w.img, 130) : ''}<div><b>${esc(w.name)}</b><br>${esc(w.set)} #${esc(w.num)}<br>${wMoney(w.m)}${w.artist ? '<br>Art by ' + esc(w.artist) : ''}</div>
+          ${wList().some(x => x.id === w.id) ? '<div>✓ On Want list</div>' : `<button class="btn sm" data-want="${i}">Want this</button>`}
+          <div><a href="https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(w.name + ' ' + w.num + ' ' + w.set)}&_sacat=183454" target="_blank" rel="noopener">eBay</a>${w.tcg ? ` · <a href="${esc(w.tcg)}" target="_blank" rel="noopener">TCGplayer</a>` : ''}</div>
+        </div>`).join('')}</div>`;
+      box.querySelectorAll('[data-want]').forEach(b => b.addEventListener('click', () => {
+        const w = Object.assign({}, list[+b.dataset.want]); delete w.artist;
+        wList().push(w); persist('settings'); toast('Added to your Want list.'); paint(false);
+      }));
+      const cheap = box.querySelector('#fxCheap'); if(cheap) cheap.addEventListener('click', () => paint(true));
+    };
+    paint(false);
+  }catch(e){ box.innerHTML = '<p>Could not reach the card database. Check your connection and try again.</p>'; }
+}
+// Runs before the pocket's own tap, so the search button does not also open the Pokédex.
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-shop]'); if(!b) return;
+  e.stopPropagation(); e.preventDefault(); fxShop(b.dataset.shop);
+}, true);
+function funStatsHTML(){
+  const cards = STATE.collection.filter(c => c.quantity > 0);
+  if(!cards.length) return '';
+  const tally = key => { const o = {}; cards.forEach(c => [].concat(key(c)||[]).forEach(k => o[k] = (o[k]||0) + c.quantity)); return Object.entries(o).sort((a,b) => b[1]-a[1]); };
+  const info = c => speciesByName.get(c.species);
+  const row = (l, v) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--line);font-size:13px;"><span>${l}</span><b style="text-align:right;">${v}</b></div>`;
+  const panel = (title, body) => `<div class="panel"><div class="section-title" style="margin-top:0;">${title}</div>${body || '<p style="color:var(--ink-soft);">Nothing yet.</p>'}</div>`;
+  const bars = list => { const max = list.length ? Math.max(...list.map(x => x[1])) : 1; return list.map(([k,v]) => row(esc(k), fmtInt(v)) + `<div style="height:6px;border-radius:3px;background:var(--line);margin-bottom:4px;"><div style="height:6px;border-radius:3px;background:currentColor;opacity:.55;width:${Math.round(v/max*100)}%;"></div></div>`).join(''); };
+
+  const total = cards.reduce((n,c) => n + c.quantity, 0);
+  const bySpecies = tally(c => c.species);
+  const owned = new Set(bySpecies.map(x => x[0]));
+  const extras = bySpecies.reduce((n,x) => n + x[1] - 1, 0);
+  const next = (Math.floor(total/100) + 1) * 100;
+  const dated = cards.filter(c => c.dateAdded).slice().sort((a,b) => new Date(a.dateAdded) - new Date(b.dateAdded));
+  const name = c => esc(c.species || c.productName);
+  const day = c => esc(String(c.dateAdded).slice(0,10));
+  const spot = cards[Math.floor(Date.now() / 86400000) % cards.length];
+
+  const fams = {}, gens = {};
+  SPECIES.filter(x => !x.baseSpecies).forEach(x => {
+    (fams[x.evoFamily] = fams[x.evoFamily] || []).push(x.name);
+    const g = gens[x.generation] = gens[x.generation] || [0,0]; g[1]++; if(owned.has(x.name)) g[0]++;
+  });
+  const close = Object.values(fams).filter(f => f.length > 1 && f.filter(n => !owned.has(n)).length === 1);
+
+  return `
+    <div class="section-title">Fun stats</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin-bottom:18px;">
+      ${panel('Highlights', row('Card of the day', name(spot) + ' · ' + esc(spot.set||'')) + row('Next milestone', fmtInt(next - total) + ' to ' + fmtInt(next) + ' cards') + row('Extra copies (trade pile)', fmtInt(extras)) + row('Pokémon with just one card', fmtInt(bySpecies.filter(x => x[1] === 1).length)) + row('Cards worth $10 or more', fmtInt(cards.filter(c => c.marketPrice >= 10).reduce((n,c) => n + c.quantity, 0))) + (dated.length ? row('First card added', name(dated[0]) + ' · ' + day(dated[0])) + row('Newest card', name(dated[dated.length-1]) + ' · ' + day(dated[dated.length-1])) : ''))}
+      ${panel('Most collected Pokémon', bars(bySpecies.slice(0,5)))}
+      ${panel('Favorite types', bars(tally(c => info(c) && info(c).types).slice(0,6)))}
+      ${panel('Finishes', bars(tally(c => c.variance || 'Regular').slice(0,6)))}
+      ${panel('Rarities', bars(tally(c => c.rarity).slice(0,6)))}
+      ${panel('One away from a full family', close.slice(0,8).map(f => row(esc(f.filter(n => owned.has(n)).join(', ')), 'need ' + esc(f.find(n => !owned.has(n))))).join(''))}
+      ${panel('Generation progress', Object.entries(gens).sort((a,b) => a[0].localeCompare(b[0], undefined, {numeric:true})).map(([g,[h,t]]) => row(esc(g), `${h} / ${t} (${Math.round(h/t*100)}%)`)).join(''))}
+    </div>`;
+}
 function renderDashboard(){
   const s = collectionStats();
   const missingCount = s.totalSpecies - s.uniqueSpecies;
@@ -3527,6 +3711,7 @@ function renderDashboard(){
         <div class="cardlist">
           ${topByValue.length ? topByValue.map(c => `
             <div class="cardrow">
+              ${fxInfo(c).img ? `<span data-fx="card" data-id="${esc(c.id)}" style="cursor:pointer;">${fxImg(fxInfo(c).img, 44)}</span>` : ''}
               <div class="info">
                 <div style="font-family:var(--font-display);font-weight:600;">${esc(c.species||c.productName)}</div>
                 <div class="set">${esc(c.set)} · #${esc(c.cardNumber)} · ${esc(c.condition)}</div>
@@ -3551,6 +3736,9 @@ function renderDashboard(){
         </div>
       </div>
     </div>
+
+    ${funStatsHTML()}
+    ${fxExtrasHTML()}
 
     <div class="section-title">Recent imports</div>
     ${recentImports.length ? `
@@ -3631,7 +3819,7 @@ function renderCardRow(c, dupMap, pairSet){
   const taxLabel = sp ? taxBreadcrumb(sp) : null;
   return `
     <div class="cardrow" data-card="${c.id}">
-      <div class="cardrow-art">${sp ? speciesImgTag(sp,'cardrow-img') : `<div class="imgwrap cardrow-img"><div class="imgfallback">${ICONS.photo}</div></div>`}</div>
+      <div class="cardrow-art" data-fx="card" data-id="${c.id}" style="cursor:pointer;" title="Picture and story">${fxInfo(c).img ? fxImg(fxInfo(c).img, 56) : sp ? speciesImgTag(sp,'cardrow-img') : `<div class="imgwrap cardrow-img"><div class="imgfallback">${ICONS.photo}</div></div>`}</div>
       <div class="info">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span style="font-family:var(--font-display);font-weight:600;">${esc(c.species || c.productName)}</span>
@@ -4411,7 +4599,7 @@ function renderSpeciesDetail(args){
     <div class="crumbs"><span class="c" data-nav="pokedex">Pokédex</span> <span>›</span> <span>${esc(s.name)}</span></div>
     <div class="pagehead">
       <div style="display:flex;gap:16px;align-items:center;">
-        <div class="species-hero">${speciesImgTag(s,'species-hero-img')}</div>
+        <div class="species-hero">${(c => c && fxInfo(c).img ? `<span data-fx="card" data-id="${esc(c.id)}" style="cursor:pointer;">${fxImg(fxInfo(c).img, 150)}</span>` : speciesImgTag(s,'species-hero-img'))(STATE.picks[s.name] ? pickedCardFor(s.name) : STATE.collection.find(c => c.species === s.name && c.quantity > 0 && fxInfo(c).img))}</div>
         <div>
           <h1>${esc(s.name)} ${s.variant ? `<span class="badge pick" style="font-size:11px;vertical-align:middle;">${esc(s.variant)}</span>` : ''}</h1>
           <div class="sub">${s.dex ? '#'+String(s.dex).padStart(4,'0') : 'Generation 10 — revealed starter'} · ${esc(displayGeneration(s.generation))}${s.baseSpecies ? ` · variant of ${esc(s.baseSpecies)}` : ''}${fromName ? ` · Evolves from ${esc(fromName)}` : ''}</div>
@@ -6184,14 +6372,16 @@ function renderPocket(slot, editMode, selection, hl){
   const fromName = sp ? evolvesFrom(sp) : null;
   const mark = hl ? hl.get(slot.display) : null;
   const betterInfo = binderHlBetter.get(slot.display) || null;
-  const cls = ['pocket', owned?'owned':'missing', pick?'haspick':'', mark?'hl-'+mark:(betterInfo?'hl-better':'')].join(' ').trim();
+  const scan = pickedCard ? fxInfo(pickedCard).img : null;
+  const cls = ['pocket', scan?'has-scan':'', owned?'owned':'missing', pick?'haspick':'', mark?'hl-'+mark:(betterInfo?'hl-better':'')].join(' ').trim();
   const nAlt = (binderHlAlts.get(slot.display) || []).length;
   const markLabel = { new:['✦ NEW','New from a recent import: add it to the binder'], decide:['⇄ REPLACE?', `${nAlt} new card${nAlt===1?'':'s'} for this Pokémon came in with a recent import. Tap to decide whether to swap ${nAlt===1?'it':'one'} into the binder.`], update:['↻ UPDATED','Updated by a recent import (quantity or price changed)'], imported:['● IMPORTED','Came in with a recent import (older import: not known whether new or updated)'] }[mark];
   return `
     <div class="${cls}" data-nav-species="${esc(slot.display)}">
       ${mark ? (mark==='decide' ? `<button class="hl-badge hl-badge-decide" data-action="binder-decide" data-species="${esc(slot.display)}" title="${esc(markLabel[1])}">${markLabel[0]}</button>` : `<span class="hl-badge hl-badge-${mark}" title="${esc(markLabel[1])}">${markLabel[0]}</span>`) : ''}
       ${betterInfo ? `<button class="hl-better-badge ${mark?'under':''}" data-action="binder-better" data-species="${esc(slot.display)}" title="Better version: you also have a nicer finish (reverse holofoil or holofoil) of the same card as the one in your binder. Tap to choose." aria-label="Better version available for ${esc(slot.display)}">▲ BETTER</button>` : ''}
-      ${owned && sp ? `<div class="pocket-art">${speciesImgTag(sp,'pocket-img')}</div>` : ''}
+      ${scan ? `<img class="pocket-scan" src="${esc(scan)}" alt="${esc(slot.display)}" loading="lazy">` : owned && sp ? `<div class="pocket-art">${speciesImgTag(sp,'pocket-img')}</div>` : ''}
+      <button class="shop-btn" data-shop="${esc(slot.display)}" title="Find cards to buy" aria-label="Find cards to buy for ${esc(slot.display)}">🔍</button>
       <div class="pocket-overlay">
         <div class="top">
           <span class="dexno">${slot.dex && !String(slot.dex).startsWith('TBD') ? '#'+String(slot.dex).padStart(4,'0') : 'G10'}</span>
