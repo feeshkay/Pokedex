@@ -2867,29 +2867,29 @@ function confirmAction(message, onYes, undoLabel){
    Router / shell
    ============================================================ */
 const ROUTES = [
-  { id:'dashboard', label:'Dashboard', icon:'dashboard', group:'Collect' },
+  { id:'dashboard', label:'Home', icon:'dashboard', group:'Collect' },
+  { id:'binders', label:'Binders', icon:'binders', group:'Collect' },
   { id:'collection', label:'Collection', icon:'collection', group:'Collect' },
-  { id:'pokedex', label:'Pokédex', icon:'pokedex', group:'Collect' },
   { id:'wants', label:'Want list', icon:'star', group:'Collect' },
-  { id:'binder', label:'Binder', icon:'binder', group:'Binders' },
-  { id:'extras', label:'Extras Binder', icon:'extras', group:'Binders' },
-  { id:'shiny', label:'Shiny Binder', icon:'star', group:'Binders' },
-  { id:'binders', label:'All Binders', icon:'binders', group:'Binders' },
-  { id:'sections', label:'Organize', icon:'organize', group:'Binders' },
+  { id:'pokedex', label:'Pokédex', icon:'pokedex', group:'Browse' },
   { id:'taxonomy', label:'Taxonomy', icon:'taxonomy', group:'Browse' },
   { id:'evolutions', label:'Evolutions', icon:'evolutions', group:'Browse' },
   { id:'timeline', label:'Timeline', icon:'history', group:'Browse' },
   { id:'import', label:'Import', icon:'import', group:'Manage' },
-  { id:'history', label:'Import History', icon:'history', group:'Manage' },
   { id:'tools', label:'Tools', icon:'tools', group:'Manage' },
   { id:'settings', label:'Settings', icon:'settings', group:'Manage' },
+  { id:'binder', label:'Living Dex', icon:'binder', group:'Binders', hide:true },
+  { id:'extras', label:'Extras Binder', icon:'extras', group:'Binders', hide:true },
+  { id:'shiny', label:'Shiny Binder', icon:'star', group:'Binders', hide:true },
+  { id:'sections', label:'Organize', icon:'organize', group:'Binders', hide:true },
+  { id:'history', label:'Import History', icon:'history', group:'Manage', hide:true },
 ];
 // Tools is a hub: these pages all live under it in the menu.
 const TOOL_ROUTE_IDS = ['tools','collectr','picks','duplicates','fullart','checklist','forms','reorg','rowgroups','newtax','browse','whyplaced','types','moveguide','catmoves'];
 // The bottom tabbar only has room for a handful of tabs before they either
 // get crammed or require horizontal scrolling to discover. These four cover
 // the screens used day-to-day; everything else lives behind "More".
-const MOBILE_PRIMARY_ROUTE_IDS = ['dashboard','collection','binder','pokedex'];
+const MOBILE_PRIMARY_ROUTE_IDS = ['dashboard','binders','collection','wants'];
 
 function currentRoute(){
   const hash = location.hash.replace(/^#\/?/, '');
@@ -2898,11 +2898,13 @@ function currentRoute(){
 }
 
 function navHTML(activeId, mobile){
+  if(['binder','extras','shiny','sections'].includes(activeId)) activeId = 'binders';
+  if(activeId === 'history') activeId = 'import';
   if(!mobile){
     let lastGroup = null;
-    return ROUTES.map(r => (r.group !== lastGroup ? (lastGroup = r.group, `<div class="nav-group">${r.group}</div>`) : '') + `<button class="navlink ${r.id===activeId?'active':''}" data-nav="${r.id}">${ICONS[r.icon]}<span>${r.label}</span>${(r.id==='tools' && lastToolStatus.total) || (r.id==='wants' && wantHits()) ? redDotHTML() : ''}</button>`).join('');
+    return ROUTES.filter(r => !r.hide).map(r => (r.group !== lastGroup ? (lastGroup = r.group, `<div class="nav-group">${r.group}</div>`) : '') + `<button class="navlink ${r.id===activeId?'active':''}" data-nav="${r.id}">${ICONS[r.icon]}<span>${r.label}</span>${(r.id==='tools' && lastToolStatus.total) || (r.id==='wants' && wantHits()) ? redDotHTML() : ''}</button>`).join('');
   }
-  const overflow = ROUTES.filter(r => !MOBILE_PRIMARY_ROUTE_IDS.includes(r.id));
+  const overflow = ROUTES.filter(r => !MOBILE_PRIMARY_ROUTE_IDS.includes(r.id) && !r.hide);
   const primaryHTML = MOBILE_PRIMARY_ROUTE_IDS.map(id => ROUTES.find(r=>r.id===id))
     .map(r => `<button class="${r.id===activeId?'active':''}" data-nav="${r.id}">${ICONS[r.icon]}<span>${r.label.replace(' History','')}</span></button>`)
     .join('');
@@ -2913,7 +2915,7 @@ function openMoreMenu(){
   lastToolStatus = toolsStatus();
   const { id: curId } = currentRoute();
   const activeId = TOOL_ROUTE_IDS.includes(curId) ? 'tools' : curId;
-  const overflow = ROUTES.filter(r => !MOBILE_PRIMARY_ROUTE_IDS.includes(r.id));
+  const overflow = ROUTES.filter(r => !MOBILE_PRIMARY_ROUTE_IDS.includes(r.id) && !r.hide);
   const body = `
     <div class="more-menu-list">
       ${(() => { let lg = null; return overflow.map(r => (r.group !== lg ? (lg = r.group, `<div class="nav-group more-group">${r.group}</div>`) : '') + `
@@ -3646,13 +3648,19 @@ async function fxShop(species){
       box.innerHTML = `<p>Looking for cards… ${all.length} of ${total}</p>`;
     }
     const list = all.map(c => { const w = { id:c.id, name:c.name, num:c.number, set:c.set.name, img:c.images && c.images.small }; wApply(w, c); w.artist = c.artist || ''; return w; });
+    const norm = v => String(v||'').toLowerCase().replace(/^[^:]*:\s*/,'').replace(/scarlet & violet|[^a-z0-9]/g,'');
+    const no = v => String(v||'').split('/')[0].replace(/^0+/,'').toLowerCase();
+    const mine = STATE.collection.filter(c => c.quantity > 0).map(c => ({ n:no(c.cardNumber), s:norm(c.set), img:fxInfo(c).img }));
+    const owned = w => mine.some(c => (c.img && c.img === w.img) || (c.n === no(w.num) && c.s === norm(w.set)));
+    let jp = null, jpOpen = false;
     const paint = sort => {
       if(sort) list.sort((a,b) => (a.m == null ? 1e9 : a.m) - (b.m == null ? 1e9 : b.m));
       box.innerHTML = !list.length ? '<p>No cards found under this name.</p>' : `
-        <p><b>${list.length} cards found</b></p>
+        <p><b>${list.length} cards found, you own ${list.filter(owned).length}</b></p>
+        <p><button class="btn sm" id="kdAll">Want all I don't own</button></p>
         ${sort ? '' : '<p><button class="btn sm ghost" id="fxCheap">Cheapest first</button></p>'}
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;">${list.map((w,i) => `<div style="text-align:center;font-size:12px;">
-          ${w.img ? fxImg(w.img, 130) : ''}<div><b>${esc(w.name)}</b><br>${esc(w.set)} #${esc(w.num)}<br>${wMoney(w.m)}${w.artist ? '<br>Art by ' + esc(w.artist) : ''}</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;">${list.map((w,i) => `<div style="text-align:center;font-size:12px;${owned(w) ? 'box-shadow:0 4px 14px #0008;border-radius:8px;padding:4px;' : ''}">
+          ${owned(w) ? '<div><b>✓ You own this</b></div>' : ''}${w.img ? fxImg(w.img, 130) : ''}<div><b>${esc(w.name)}</b><br>${esc(w.set)} #${esc(w.num)}<br>${wMoney(w.m)}${w.artist ? '<br>Art by ' + esc(w.artist) : ''}</div>
           ${wList().some(x => x.id === w.id) ? '<div>✓ On Want list</div>' : `<button class="btn sm" data-want="${i}">Want this</button>`}
           <div><a href="https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(w.name + ' ' + w.num + ' ' + w.set)}&_sacat=183454" target="_blank" rel="noopener">eBay</a>${w.tcg ? ` · <a href="${esc(w.tcg)}" target="_blank" rel="noopener">TCGplayer</a>` : ''}</div>
         </div>`).join('')}</div>`;
@@ -3660,6 +3668,39 @@ async function fxShop(species){
         const w = Object.assign({}, list[+b.dataset.want]); delete w.artist;
         wList().push(w); persist('settings'); toast('Added to your Want list.'); paint(false);
       }));
+      box.querySelector('#kdAll')?.addEventListener('click', () => {
+        const add = list.filter(w => !owned(w) && !wList().some(x => x.id === w.id));
+        if(!add.length) return toast('Nothing new to add.');
+        const snap = captureUndo();
+        add.forEach(w => { const c = Object.assign({}, w); delete c.artist; wList().push(c); });
+        persist('settings'); offerUndo('Added ' + add.length + ' cards to your Want list.', snap); paint(false);
+      });
+      const jpBox = document.createElement('div'); box.append(jpBox);
+      const jpButton = document.createElement('button'); jpButton.className = 'btn sm'; jpButton.textContent = 'Show Japan-only cards'; jpBox.append(jpButton);
+      const showJp = async () => {
+        jpOpen = true; jpBox.textContent = 'Looking for Japanese cards…';
+        try{
+          if(!jp){
+            const found = []; let page = 1, r;
+            do{ r = await fetchJSONTimeout('https://api.carddex.dev/v1/cards?catalog=ja&q=' + encodeURIComponent(name) + '&pageSize=250&page=' + page++, 30000); if(!r || !r.data) throw 0; found.push(...r.data); }while(r.data.length === 250 && page <= 5);
+            const word = new RegExp('(^|[^a-z])' + name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '($|[^a-z])');
+            jp = found.filter(c => c.english_id === null && word.test(String(c.name_en || '').toLowerCase()));
+          }
+          if(!jpBox.isConnected) return;
+          jpBox.innerHTML = `<p><b>${jp.length} Japanese cards with no English version found</b><br>Very new ones may still come out in English. Some have no picture. Card data from CardDex.</p>`;
+          const grid = document.createElement('div'); grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px'; jpBox.append(grid);
+          jp.forEach(c => {
+            const w = { id:c.id, name:c.name_en + ' (Japanese)', num:c.number, set:c.set_name, img:c.image_url || '' };
+            const have = owned(w), cell = document.createElement('div'); cell.style.cssText = 'text-align:center;font-size:12px' + (have ? ';box-shadow:0 4px 14px #0008;border-radius:8px;padding:4px' : '');
+            cell.innerHTML = `${have ? '<div><b>✓ You own this</b></div>' : ''}${w.img ? fxImg(w.img, 130) : ''}<div><b>${esc(w.name)}</b><br>${esc(w.set)} #${esc(w.num)}</div>`;
+            const b = document.createElement('button'); b.className = 'btn sm';
+            const mark = () => { const on = wList().some(x => x.id === w.id); b.textContent = on ? '✓ On Want list' : 'Want this'; b.disabled = on; };
+            b.onclick = () => { wList().push(w); persist('settings'); toast('Added to your Want list.'); mark(); };
+            mark(); cell.append(b); grid.append(cell);
+          });
+        }catch(e){ jpBox.textContent = 'Could not load Japanese cards. Try again in a minute.'; }
+      };
+      jpButton.onclick = showJp; if(jpOpen) showJp();
       const cheap = box.querySelector('#fxCheap'); if(cheap) cheap.addEventListener('click', () => paint(true));
     };
     paint(false);
@@ -6334,7 +6375,7 @@ function renderBinder(args){
 
   return `
     <div class="pagehead">
-      <div><h1>Binder</h1><div class="sub">3 × 3 physical layout · ${fmtInt(BINDER.length)} pockets across ${BINDER_MAX_PAGE} pages</div></div>
+      <div><h1>Living Dex</h1><div class="sub">3 × 3 physical layout · ${fmtInt(BINDER.length)} pockets across ${BINDER_MAX_PAGE} pages</div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn" data-nav="sections">${ICONS.taxonomy} Organize sections</button>
         <button class="btn" data-action="open-add-species">${ICONS.plus} Add Pokémon</button>
@@ -10778,7 +10819,7 @@ async function wBackground(){
   const L = wList(); if(!L.length || !L.some(w => !w.t || Date.now() - w.t > 432e5)) return;
   if(currentRoute().id === 'wants') return;   // the Want list page checks prices itself
   try{
-    for(const w of L){ const r = await fetchJSONTimeout('https://api.pokemontcg.io/v2/cards/' + encodeURIComponent(w.id) + '?select=id,tcgplayer', 20000); if(r && r.data) wApply(w, r.data); }
+    for(const w of L.filter(x => !String(x.id).startsWith('ja-'))){ const r = await fetchJSONTimeout('https://api.pokemontcg.io/v2/cards/' + encodeURIComponent(w.id) + '?select=id,tcgplayer', 20000); if(r && r.data) wApply(w, r.data); }
     persist('settings');
     if(currentRoute().id === 'wants') render(); else renderShell();
   }catch(e){}
@@ -10791,7 +10832,7 @@ function wApply(w, c){
 }
 async function wRefresh(){
   wantBusy = true; wantMsg = 'Checking prices…'; render();
-  try{ for(const w of wList()){ const r = await fetchJSONTimeout('https://api.pokemontcg.io/v2/cards/' + encodeURIComponent(w.id) + '?select=id,tcgplayer', 20000); if(r && r.data) wApply(w, r.data); } persist('settings'); wantMsg = 'Prices updated.'; }
+  try{ for(const w of wList().filter(x => !String(x.id).startsWith('ja-'))){ const r = await fetchJSONTimeout('https://api.pokemontcg.io/v2/cards/' + encodeURIComponent(w.id) + '?select=id,tcgplayer', 20000); if(r && r.data) wApply(w, r.data); } persist('settings'); wantMsg = 'Prices updated.'; }
   catch(e){ wantMsg = 'Could not reach the price database. Try again in a moment.'; }
   wantBusy = false; render();
 }
@@ -11267,6 +11308,7 @@ function cardsFor(n){
  const out=[];groups.forEach(([g,size])=>{out.push(...g);while(out.length%size)out.push(null)});
  const extra=list.filter(c=>added.has(c.id));return out.concat(extra);
 }
+window.kdThemes=()=>themes();
 const modal=t=>{openModal(t,'<div id="kdth"></div>','');return document.getElementById('kdth')};
 function themes(){const box=modal('Themed binders');Object.keys(THEMES).forEach(n=>{const k=cardsFor(n).filter(Boolean).length;btn(n+' ('+k+')',()=>book(n,0),box).style.cssText='display:block;width:100%;margin-bottom:8px'})}
 function book(n,p){
@@ -11285,7 +11327,7 @@ const size=()=>document.body.style.zoom=get('kd.big')?'1.15':'';
 function home(){
  const k=document.querySelector('.kpirow');
  if(k&&!document.querySelector('.kdhome')){const h=mk('div'),g=mk('div','kdhome'),s=mk('div','kdstrip');h.append(g,mk('b','','Recently added'),s);
-  btn('Binder',()=>go('binder'),g);btn('Search',()=>{go('collection');setTimeout(()=>document.querySelector('input[type=search]')?.focus(),200)},g);btn('Wishlist',()=>go('wants'),g);btn('Add cards',()=>go('import'),g);btn('Themed binders',themes,g);
+  btn('Binders',()=>go('binders'),g);btn('Search',()=>{go('collection');setTimeout(()=>document.querySelector('input[type=search]')?.focus(),200)},g);btn('Wishlist',()=>go('wants'),g);btn('Add cards',()=>go('import'),g);btn('Themed binders',themes,g);
   btn(get('kd.big')?'Normal text':'Larger text',e=>{set('kd.big',get('kd.big')?'':'1');size();e.target.textContent=get('kd.big')?'Normal text':'Larger text'},g);
   own().filter(c=>fxInfo(c).img&&c.dateAdded).sort((a,b)=>new Date(b.dateAdded)-new Date(a.dateAdded)).slice(0,12).forEach(c=>{const b=btn('',()=>fxCardModal(c.id),s);b.className='';const m=mk('img');m.src=fxInfo(c).img;m.alt=c.species||c.productName;b.append(m)});
   k.parentNode.prepend(h)}
@@ -11351,6 +11393,7 @@ function got(){
  L.forEach(w=>{if(!log[w.id]&&own().some(c=>num(c.cardNumber)===num(w.num)&&low(c.set)===low(w.set)&&low(w.name).includes(low(c.species||c.productName)))){log[w.id]={name:w.name,set:w.set,day:new Date().toLocaleDateString()};changed=true}});
  if(changed){STATE.settings.got=log;save()}
 }
+window.kdLists=all;window.kdList=b=>open(b,0);
 function home(){
  const h=document.querySelector('.kdhome');if(!h||h.querySelector('.kdmine'))return;got();
  btn('My binders',all,h).classList.add('kdmine');
@@ -11361,6 +11404,26 @@ let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(home,200)}).observe
 })();
 
 }catch(e){console.error(e)}
+
+;try{(function(){
+const go=r=>{const b=document.createElement('button');b.dataset.nav=r;document.body.append(b);b.click();b.remove()};
+function hub(){
+ const h=document.querySelector('.kdhome');
+ if(h)[...h.children].forEach(b=>{if(b.classList.contains('kdmine')||b.textContent==='Themed binders')b.style.display='none'});
+ const head=document.querySelector('.pagehead');if(!head)return;const id=currentRoute().id;
+ if(id==='dashboard'){const t=head.querySelector('h1');if(t&&t.firstChild.textContent.trim()==='Dashboard')t.firstChild.textContent='Home'}
+ if(head.parentNode.querySelector('.kdhub'))return;
+ const w=document.createElement('div');w.className='kdhub';
+ const btn=(t,f)=>{const b=document.createElement('button');b.className='btn';b.textContent=t;b.onclick=f;w.append(b)};
+ if(id==='binders'){
+  btn('Living Dex',()=>go('binder'));btn('Extras',()=>go('extras'));btn('Shiny',()=>go('shiny'));btn('Themed binders',()=>kdThemes());
+  (STATE.settings.lists||[]).forEach(l=>btn(l.name,()=>kdList(l)));btn('New list binder',()=>kdLists());
+ }else if(id==='import')btn('Import history',()=>go('history'));
+ else return;
+ w.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px';head.after(w);
+}
+let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(hub,120)}).observe(document.body,{childList:true,subtree:true});hub();
+})()}catch(e){console.error(e)}
 
 </script>
 <script>
