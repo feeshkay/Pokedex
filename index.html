@@ -1331,6 +1331,7 @@ function rebuildBinder(){
   try{ dedupeTaxonomy(); }catch(e){}
   try{ ROW_CLUSTERS = (STATE.settings && STATE.settings.rowClusters) || {}; }catch(e){}
   try{ syncLayoutOpts(); arrSecCache = null; _evoNextMap = null; }catch(e){}
+  try{ followFamily(); }catch(e){ console.error(e); }
   BINDER = computeBinderLayout(SPECIES);
   rebuildBinderIndexes();
   try{ trackPlacementChanges(); }catch(e){}
@@ -1625,6 +1626,51 @@ function repairCustomForms(){
     changed = true;
   });
   if(changed){ persist('customSpecies'); persist('categoryOverrides'); }
+}
+
+// Added variants copy their family's exact spot, down to the sub-sub category and labelled group.
+function followFamily(){
+  const clusters = Object.assign({}, ROW_CLUSTERS);
+  const region = n => ((/^(Alolan|Galarian|Hisuian|Paldean) /.exec(n)||[])[1]||'');
+  let n = 0;
+  SPECIES.forEach(sp => {
+    if(!isCustomSp(sp) || !sp.baseSpecies || sp.ownSpot) return;
+    let kin = SPECIES.filter(x => !isCustomSp(x) && (x.baseSpecies || x.name) === sp.baseSpecies);
+    const same = kin.filter(x => region(x.name) === region(sp.name) && !/^(Mega|Gigantamax|Primal) /.test(x.name));
+    if(same.length) kin = same;
+    if(!kin.length) return;
+    const a = kin.reduce((p,x) => (x.so||0) >= (p.so||0) ? x : p);
+    Object.assign(sp, { group:a.group, category:a.category, subcategory:a.subcategory, evoFamily:a.evoFamily, evoOrder:a.evoOrder });
+    if(typeof a.so === 'number'){ sp.so = a.so + 0.001 * (++n); sp.deep = (a.deep||[]).slice(); }
+    if(clusters[a.name]) clusters[sp.name] = clusters[a.name]; else delete clusters[sp.name];
+  });
+  ROW_CLUSTERS = clusters;
+}
+function openAddVariantModal(baseName){
+  const from = speciesByName.get(baseName); if(!from) return;
+  const root = from.baseSpecies || from.name, base = speciesByName.get(root) || from;
+  openModal(`Add a variant of ${esc(base.name)}`, `
+    <div class="field"><label>Variant name</label><input type="text" id="varName" maxlength="60" value="${esc(relRoot(base.name))} ()"></div>
+    <p style="font-size:12px;color:var(--ink-soft);">Type between the brackets. It is filed in the same spot as the rest of ${esc(base.name)}.</p>
+  `, `<button class="btn ghost" data-action="close-modal">Cancel</button><button class="btn accent" id="varSaveBtn">Add variant</button>`);
+  const inp = $('#varName'); inp.focus(); inp.setSelectionRange(inp.value.length-1, inp.value.length-1);
+  $('#varSaveBtn').addEventListener('click', () => {
+    const name = inp.value.trim();
+    if(!name || /\(\s*\)/.test(name)){ toast('Type the variant name first.'); return; }
+    if(speciesByName.has(name) || speciesNameByLower.has(name.toLowerCase()) || RENAMED_FROM.hasOwnProperty(name)){ toast('That name already exists. Search for it in the Pokédex.'); return; }
+    const sp = { id:'custom-'+Date.now(), name, dex:base.dex, group:base.group, category:base.category, subcategory:base.subcategory,
+      generation:base.generation, evoFamily:base.evoFamily || base.name, evoOrder:base.evoOrder || 1, types:(base.types||['Normal']).slice(),
+      baseSpecies:root, variant:formLabelFor(base) };
+    SPECIES.push(sp); STATE.customSpecies.push(sp);
+    applySpeciesDeletions();
+    rebuildBinder();
+    persist('customSpecies');
+    closeModal();
+    const slot = binderSlotBySpecies.get(name);
+    toast(slot ? `${name} added — page ${slot.page}, pocket ${slot.pocket}.` : `${name} added.`);
+    if(slot) location.hash = '#/binder/' + slot.page;
+    render();
+  });
 }
 
 /* ---- Renaming Pokémon ----
@@ -3113,6 +3159,8 @@ document.addEventListener('click', (e) => {
   if(editFamBtn){ openFamilyEditor(editFamBtn.dataset.fam); return; }
   const famRemoveBtn = e.target.closest('[data-action="fam-remove-member"]');
   if(famRemoveBtn){ removeFamilyMember(famRemoveBtn.dataset.species, famRemoveBtn.dataset.fam); return; }
+  const addVarBtn = e.target.closest('[data-action="add-variant"]');
+  if(addVarBtn){ openAddVariantModal(addVarBtn.dataset.species); return; }
   const addSpBtn = e.target.closest('[data-action="open-add-species"]');
   if(addSpBtn){ openAddSpeciesModal(); return; }
   const reconcilePickBtn = e.target.closest('[data-action="reconcile-pick"]');
@@ -4343,6 +4391,7 @@ function renderSpeciesDetail(args){
       </div>
       <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end;">
         <div style="display:flex;gap:8px;">
+          <button class="btn accent sm" data-action="add-variant" data-species="${esc(s.name)}">${ICONS.plus} Add a variant</button>
           <button class="btn ghost sm" data-action="rename-species" data-species="${esc(s.name)}">${ICONS.edit} Rename</button>
           <button class="btn ghost sm" data-action="delete-species" data-species="${esc(s.name)}">Delete</button>
         </div>
@@ -6996,6 +7045,8 @@ function moveSpeciesTo(names, g, c, sub){
     const sp = speciesByName.get(nm); if(!sp) return;
     Object.assign(sp, { group:g, category:c, subcategory:sub });
     if(sp.deep) sp.deep = [];
+    const own = (STATE.customSpecies||[]).find(x => x && x.id === sp.id);
+    if(own){ sp.ownSpot = own.ownSpot = true; persist('customSpecies'); }
     const base = ORIGINAL_PLACEMENT.get(sp.id);
     if(base && placementKey(base) === placementKey(sp)) delete STATE.categoryOverrides[nm];
     else STATE.categoryOverrides[nm] = { group:g, category:c, subcategory:sub };
