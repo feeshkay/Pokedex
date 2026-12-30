@@ -1110,9 +1110,10 @@ function computeBinderLayout(species){
           });
           while(seq.length && seq[seq.length-1].k === 'blank') seq.pop();
           list.filter(s => !used.has(s.name)).forEach(s => {
-            let at = -1;
-            seq.forEach((it, i) => { if(it.k === 'p' && layoutFamKey(it.s) === layoutFamKey(s)) at = i; });
-            seq.splice(at < 0 ? seq.length : at + 1, 0, {k:'p', s, fresh:true});
+            const fam = it => it.k === 'p' && layoutFamKey(it.s) === layoutFamKey(s);
+            let at = s.variant ? seq.findIndex(it => fam(it) && it.s.variant && it.s.name.localeCompare(s.name) > 0) : -1;
+            if(at < 0){ seq.forEach((it, i) => { if(fam(it)) at = i + 1; }); }
+            seq.splice(at < 0 ? seq.length : at, 0, {k:'p', s, fresh:true});
           });
           seq.forEach(it => {
             if(it.k === 'p') putPk(it.s, it.fresh ? {fresh:true} : null);
@@ -1633,15 +1634,17 @@ function followFamily(){
   const clusters = Object.assign({}, ROW_CLUSTERS);
   const region = n => ((/^(Alolan|Galarian|Hisuian|Paldean) /.exec(n)||[])[1]||'');
   let n = 0;
-  SPECIES.forEach(sp => {
-    if(!isCustomSp(sp) || !sp.baseSpecies || sp.ownSpot) return;
+  SPECIES.filter(sp => isCustomSp(sp) && sp.baseSpecies && !sp.ownSpot).sort((a,b) => a.name.localeCompare(b.name)).forEach(sp => {
     let kin = SPECIES.filter(x => !isCustomSp(x) && (x.baseSpecies || x.name) === sp.baseSpecies);
     const same = kin.filter(x => region(x.name) === region(sp.name) && !/^(Mega|Gigantamax|Primal) /.test(x.name));
     if(same.length) kin = same;
     if(!kin.length) return;
-    const a = kin.reduce((p,x) => (x.so||0) >= (p.so||0) ? x : p);
+    // Slot in A-Z: just before the first variant that comes later in the alphabet, otherwise after the last of the family.
+    const ordered = kin.slice().sort((p,q) => (p.so||0) - (q.so||0));
+    const next = ordered.find(x => x.variant && x.name.localeCompare(sp.name) > 0);
+    const a = next || ordered[ordered.length-1];
     Object.assign(sp, { group:a.group, category:a.category, subcategory:a.subcategory, evoFamily:a.evoFamily, evoOrder:a.evoOrder });
-    if(typeof a.so === 'number'){ sp.so = a.so + 0.001 * (++n); sp.deep = (a.deep||[]).slice(); }
+    if(typeof a.so === 'number'){ sp.so = a.so + (next ? -0.01 : 0) + 0.0001 * (++n); sp.deep = (a.deep||[]).slice(); }
     if(clusters[a.name]) clusters[sp.name] = clusters[a.name]; else delete clusters[sp.name];
   });
   ROW_CLUSTERS = clusters;
