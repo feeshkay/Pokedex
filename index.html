@@ -3500,24 +3500,60 @@ const fxNum = x => String(x || '').split('/')[0].trim().replace(/^0+(?=.)/, '');
 const fxImg = (src, w) => `<img src="${esc(src)}" alt="" loading="lazy" style="width:${w}px;max-width:100%;border-radius:6px;">`;
 function fxSet(field, c, val){ const o = STATE.settings[field] = STATE.settings[field] || {}; if(val) o[fxKey(c)] = val; else delete o[fxKey(c)]; persist('settings'); }
 let fxBusy = false;
+// Set names differ a little between Collectr and the card database ("SWSH07: Evolving Skies" is "Evolving Skies").
+const fxSetName = x => fxNorm(String(x || '').replace(/^[^:]{1,12}:\s*/, '').replace(/&/g, 'and').replace(/\b(base set|promo cards|promos|black star)\b/gi, m => /base/i.test(m) ? 'base' : /star/i.test(m) ? '' : 'promo'));
+function fxMatchSets(mine, sets){
+  const want = fxSetName(mine); if(!want) return [];
+  let hit = sets.filter(x => fxSetName(x.name) === want);
+  if(!hit.length) hit = sets.filter(x => fxSetName(x.name) === want.replace(/base$/, ''));
+  if(!hit.length) hit = sets.filter(x => fxSetName(x.name) === want.replace(/^(scarletandviolet|swordandshield|sunandmoon)(?=.)/, ''));
+  if(!hit.length){
+    const near = sets.filter(x => { const n = fxSetName(x.name); return n.length > 5 && want.includes(n); }).sort((p,q) => q.name.length - p.name.length);
+    if(near.length) hit = [near[0]];
+  }
+  // Gallery and vault cards are listed as their own sets.
+  return hit.concat(sets.filter(x => !hit.includes(x) && hit.some(h => new RegExp('(trainergallery|galariangallery|shinyvault|classiccollection)$').test(fxSetName(x.name)) && fxSetName(x.name).startsWith(fxSetName(h.name)))));
+}
+async function fxTry(url){
+  for(let n = 1; ; n++){
+    try{ return await fetchJSONTimeout(url, 45000); }
+    catch(e){ if(n >= 5) throw e; toast('The card database is slow. Trying again shortly…'); await new Promise(res => setTimeout(res, n * 10000)); }
+  }
+}
 async function fxFetch(){
   if(fxBusy) return; fxBusy = true;
-  const todo = STATE.collection.filter(c => !fxInfo(c).artist && fxNum(c.cardNumber));
+  const need = STATE.collection.filter(c => !fxInfo(c).artist && fxNum(c.cardNumber));
+  const groups = {}; need.forEach(c => (groups[c.set || ''] = groups[c.set || ''] || []).push(c));
+  const names = Object.keys(groups), missed = [];
   let found = 0, i = 0;
   try{
-    for(const c of todo){
-      toast(`Getting card pictures: ${++i} of ${todo.length}`);
-      const name = String(c.productName || c.species || '').replace(/\s*(\(.*|\s-\s.*)$/, '').replace(/"/g, '');
-      const q = encodeURIComponent(`name:"${name}" number:"${fxNum(c.cardNumber)}"`);
-      const r = await fetchJSONTimeout('https://api.pokemontcg.io/v2/cards?q=' + q + '&select=name,artist,images,set', 20000);
-      const set = fxNorm(c.set), hits = (r && r.data) || [];
-      // Only accept a card from the same set, so a wrong picture is never guessed.
-      const hit = hits.find(h => fxNorm(h.set.name) === set) || hits.find(h => set.includes(fxNorm(h.set.name)));
-      if(hit){ fxSet('cardInfo', c, { img: fxInfo(c).img || (hit.images && hit.images.small), artist: hit.artist || 'Unknown' }); found++; }
-      await new Promise(res => setTimeout(res, 2100));
+    const sets = ((await fxTry('https://api.pokemontcg.io/v2/sets?pageSize=250&select=id,name')) || {}).data || [];
+    for(const mine of names){
+      toast(`Set ${++i} of ${names.length}: ${found} pictures found so far`);
+      let cards = [];
+      for(const set of fxMatchSets(mine, sets)){
+        for(let page = 1; ; page++){
+          const r = await fxTry('https://api.pokemontcg.io/v2/cards?q=' + encodeURIComponent('set.id:' + set.id) + '&pageSize=250&page=' + page + '&select=name,number,artist,images');
+          cards = cards.concat((r && r.data) || []);
+          await new Promise(res => setTimeout(res, 2100));
+          if(!r || !r.data || r.data.length < 250) break;
+        }
+      }
+      const info = STATE.settings.cardInfo = STATE.settings.cardInfo || {};
+      let here = 0;
+      groups[mine].forEach(c => {
+        const num = fxNum(c.cardNumber).toLowerCase(), first = fxNorm(String(c.productName || c.species || '').split(/[\s(]/)[0]);
+        // The number and the name must both agree, so a wrong picture is not guessed.
+        const hit = cards.find(h => fxNum(h.number).toLowerCase() === num && fxNorm(h.name).includes(first));
+        if(!hit) return;
+        info[fxKey(c)] = { img: fxInfo(c).img || (hit.images && hit.images.small), artist: hit.artist || 'Unknown' }; found++; here++;
+      });
+      if(here) persist('settings');
+      if(here < groups[mine].length) missed.push([mine || 'No set name', groups[mine].length - here]);
     }
-    toast(`Done. Found ${found} of ${todo.length}.`);
-  }catch(e){ toast(`Stopped after finding ${found}. Press the button again later.`); }
+    STATE.settings.picMissed = missed; persist('settings');
+    toast(`Done. Found ${found} of ${need.length}.`);
+  }catch(e){ toast(`Lost the connection after ${found} pictures. They are saved. Press again to carry on.`); }
   fxBusy = false; render();
 }
 function fxCardModal(id){
@@ -3570,7 +3606,9 @@ function fxExtrasHTML(){
     const max = Math.max(...pts.map(p => p[1]), 1);
     return `<svg viewBox="0 0 300 80" style="width:100%;height:auto;"><polyline fill="none" stroke="currentColor" stroke-width="2" points="${pts.map((p,i) => (i/(pts.length-1)*296+2).toFixed(1) + ',' + (76 - p[1]/max*72).toFixed(1)).join(' ')}"/></svg>${line(esc(pts[0][0]) + ': ' + fmt(pts[0][1]), esc(pts[pts.length-1][0]) + ': ' + fmt(pts[pts.length-1][1]))}`; };
 
-  return `<p><button class="btn" data-fx="fetch">Get card pictures</button></p>`
+  const missed = (STATE.settings.picMissed || []).slice().sort((a,b) => b[1]-a[1]);
+  return `<p><button class="btn" data-fx="fetch">Get card pictures</button> <span style="font-size:13px;">${fmtInt(cards.filter(c => fxInfo(c).img).length)} of ${fmtInt(cards.length)} have one</span></p>`
+    + (missed.length ? panel('Sets still missing pictures', missed.slice(0,15).map(([n,k]) => line(esc(n), k + ' cards')).join('')) : '')
     + panel('My Top 10 wishlist', topBody)
     + panel('Card album', album ? `<div style="display:flex;flex-wrap:wrap;gap:8px;max-height:420px;overflow:auto;">${album}</div>` : '<p style="font-size:13px;">No pictures yet.</p>')
     + panel('Favorite artists', art) + panel('Card stories', stories)
@@ -11126,6 +11164,138 @@ try{ const u = sessionStorage.getItem('kd.undone'); if(u){ sessionStorage.remove
     }
     startApp();
   })();
+})();
+</script>
+<style>
+.kdtabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}.kdoff{display:none!important}
+.kdmenu{display:inline-block}.kdmenu>summary{list-style:none;cursor:pointer}.kdmenu>div{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+</style>
+<script>
+(function(){
+let tab='Overview',q='',shown=60,open=false;
+const el=(t,c,x)=>{const e=document.createElement(t);e.className=c||'';if(x)e.textContent=x;return e};
+function tabs(){
+ const k=document.querySelector('.kpirow');if(!k||k.parentNode.querySelector('.kdtabs'))return;
+ const root=k.parentNode,bar=el('div','kdtabs'),items=[];let cur='Overview';
+ [...root.children].forEach(c=>{if(c.tagName==='STYLE')return;
+  const h=c.matches('.section-title')?c:c.querySelector('.section-title'),t=h?h.textContent:'';
+  if(c===k||c.matches('.dashgrid'))cur='Overview';
+  else if(/recent imports/i.test(t))cur='Overview';
+  else if(/wishlist/i.test(t))cur='Wishlist';else if(/album/i.test(t))cur='Album';else if(t)cur='Fun stats';
+  if(c.matches('.section-title')||!c.querySelector('.kdx')){
+   const many=[...c.querySelectorAll(':scope>.panel')];
+   if(many.length>1&&!c.matches('.dashgrid'))many.forEach(p=>{const s=p.querySelector('.section-title')?.textContent||'';items.push([p,/wishlist/i.test(s)?'Wishlist':/album/i.test(s)?'Album':'Fun stats'])});
+   const mixed=many.some(p=>/wishlist|album/i.test(p.querySelector('.section-title')?.textContent||''));
+   if(!mixed)items.push([c,cur]);}
+ });
+ const paint=()=>{items.forEach(([c,n])=>c.classList.toggle('kdoff',n!==tab));[...bar.children].forEach(b=>b.classList.toggle('accent',b.textContent===tab))};
+ ['Overview','Fun stats','Wishlist','Album'].forEach(n=>{const b=el('button','btn',n);b.onclick=()=>{tab=n;paint()};bar.append(b)});
+ root.prepend(bar);paint();items.forEach(([c,n])=>{if(n==='Album')album(c)});
+}
+function album(box){
+ const pics=[...box.querySelectorAll('[data-fx="card"][data-id]')];if(!pics.length||box.querySelector('.kdq'))return;
+ const names=new Map(STATE.collection.map(c=>[String(c.id),[c.species,c.productName,c.set].join(' ').toLowerCase()]));
+ const inp=el('input','kdq'),more=el('button','btn','Show more');inp.type='search';inp.placeholder='Search your album';inp.value=q;
+ const paint=()=>{let n=0;pics.forEach(p=>{const hit=(names.get(p.dataset.id)||'').includes(q.toLowerCase());p.classList.toggle('kdoff',!hit||++n>shown)});more.classList.toggle('kdoff',n<=shown)};
+ inp.oninput=()=>{q=inp.value;shown=60;paint()};more.onclick=()=>{shown+=60;paint()};
+ pics[0].parentNode.before(inp);pics[0].parentNode.after(more);pics.forEach(p=>p.querySelector('img')?.setAttribute('loading','lazy'));paint();
+}
+function filters(){
+ document.querySelectorAll('.toolbar').forEach(t=>{
+  if(!t.querySelector('select')||t.querySelector('.kdf'))return;
+  const f=[...t.children].filter(c=>!c.querySelector('input[type=search]')&&!c.matches('input[type=search],.searchbar')&&(c.matches('select,label,.chip')||c.querySelector('select,input[type=checkbox],.chip')));
+  if(!f.length)return;const b=el('button','btn kdf','Filter');
+  const paint=()=>f.forEach(c=>c.classList.toggle('kdoff',!open));
+  b.onclick=()=>{open=!open;paint()};f[0].before(b);paint();
+ });
+}
+function menu(){
+ const a=document.querySelector('[data-k2="arr-toggle"]');if(!a||a.parentNode.querySelector('.kdmenu'))return;
+ const d=el('details','kdmenu'),list=el('div');d.append(el('summary','btn','More'),list);
+ const move=[...a.parentNode.querySelectorAll('[data-nav="sections"],[data-action="open-add-species"],[data-k2="lay-open"],[data-action="page-break"],[data-action="toggle-binder-edit"]')];
+ a.parentNode.append(d);move.forEach(m=>list.append(m));
+}
+let t;const run=()=>{tabs();filters();menu();
+ if(document.querySelector('[data-k2="arr-toggle"]'))try{localStorage.setItem('kd.page',binderPage)}catch(e){}};
+new MutationObserver(()=>{clearTimeout(t);t=setTimeout(run,30)}).observe(document.body,{childList:true,subtree:true});
+try{const p=+localStorage.getItem('kd.page');if(p){binderPage=p;if(/binder/i.test(location.hash))render()}}catch(e){}
+let x,y;
+addEventListener('touchstart',e=>{x=e.touches.length===1&&!e.target.closest('input,select,.modal')?e.touches[0].clientX:null;y=e.touches[0].clientY},{passive:true});
+addEventListener('touchend',e=>{if(x==null||binderArrange)return;const dx=e.changedTouches[0].clientX-x,dy=e.changedTouches[0].clientY-y;
+ if(Math.abs(dx)<70||Math.abs(dy)>50||!document.querySelector('[data-k2="arr-toggle"]'))return;
+ document.querySelector('.binder-toolbar .js-bd-'+(dx<0?'next':'prev'))?.click()},{passive:true});
+run();
+})();
+</script>
+<style>.kdpm{display:flex;flex-direction:column;gap:8px}[data-nav-species] .shop-btn,[data-nav-species] .iconbtn.xs{display:none!important}.kdstat .panel{cursor:pointer}</style>
+<script>
+(function(){
+const own=()=>STATE.collection.filter(c=>c.quantity>0);
+const btn=(t,f,box)=>{const b=document.createElement('button');b.className='btn';b.textContent=t;b.onclick=f;box.append(b);return b};
+const modal=(title)=>{openModal(title,'<div class="kdpm" id="kdpm"></div>','');return document.getElementById('kdpm')};
+const label=c=>[c.species||c.productName,c.set,'#'+c.cardNumber,c.variance].filter(Boolean).join(', ');
+const mine=n=>own().filter(c=>c.species===n);
+const best=n=>mine(n).find(c=>c.id===STATE.picks[n])||mine(n)[0];
+const view=n=>{const c=best(n);c?fxCardModal(c.id):toast('No card of '+n+' yet.')};
+function pocket(el){
+ const n=el.dataset.navSpecies,shop=el.querySelector('[data-shop]'),kept=[...el.querySelectorAll('.iconbtn.xs')],go=el.cloneNode(false),box=modal(esc(n));
+ const act=(t,f)=>btn(t,()=>{closeModal();f()},box);
+ act('View my card',()=>view(n));
+ act('Change the pick',()=>{const b=modal('Pick a card for '+esc(n));mine(n).forEach(c=>btn((STATE.picks[n]===c.id?'✓ ':'')+label(c),()=>{closeModal();if(STATE.picks[n]!==c.id)toggleBinderPick(c.id,n)},b));if(!b.children.length)b.textContent='No cards yet.'});
+ if(shop)act('Find cards to buy',()=>shop.click());
+ act('Move to next page',openPageBreakModal);
+ kept.forEach(k=>act(k.title||'Edit',()=>k.click()));
+ act('Open Pokémon page',()=>{go.dataset.kdgo=1;document.body.append(go);go.click();go.remove()});
+}
+addEventListener('click',e=>{
+ const p=e.target.closest('[data-nav-species]');
+ if(p&&p.querySelector('[data-shop]')&&!p.dataset.kdgo&&!binderArrange&&!binderEditMode&&!e.target.closest('button,input,a')){e.preventDefault();e.stopImmediatePropagation();return pocket(p)}
+ const panel=e.target.closest('.kdstat .panel');if(panel&&!e.target.closest('button,select,a'))stat(panel,e.target);
+},true);
+function stat(panel,t){
+ const title=panel.querySelector('.section-title')?.textContent||'',cards=own(),count={};
+ cards.forEach(c=>count[c.species]=(count[c.species]||0)+1);
+ const info=c=>speciesByName.get(c.species)||{},by=f=>{const m={};cards.forEach(c=>[].concat(f(c)||[]).forEach(k=>(m[k]=m[k]||[]).push(c)));return m};
+ let m={};
+ if(/most collected/i.test(title))m=by(c=>c.species);
+ else if(/types/i.test(title))m=by(c=>info(c).types);
+ else if(/finishes/i.test(title))m=by(c=>c.variance||'Regular');
+ else if(/rarities/i.test(title))m=by(c=>c.rarity);
+ else if(/artists/i.test(title))m=by(c=>fxInfo(c).artist);
+ else if(/generation/i.test(title))m=by(c=>info(c).generation);
+ else if(/highlights/i.test(title))m={'Extra copies':cards.filter(c=>count[c.species]>1||c.quantity>1),'Pokémon with just one':cards.filter(c=>count[c.species]===1),'Cards worth $10':cards.filter(c=>c.marketPrice>=10),'Card of the day':[cards[Math.floor(Date.now()/86400000)%cards.length]]};
+ let key,list;
+ for(let el=t;el&&el!==panel&&!key;el=el.parentElement){
+  const s=el.textContent.trim();
+  if(/one away/i.test(title)){const names=Object.keys(count).filter(n=>s.startsWith(n));if(names.length&&s.includes('need ')){key=s.split('need ')[0];const ns=key.split(', ').map(x=>x.trim());list=cards.filter(c=>ns.includes(c.species))}}
+  else{key=Object.keys(m).filter(k=>s.startsWith(k)).sort((a,b)=>b.length-a.length)[0];if(key)list=m[key]}
+ }
+ if(!list)return;
+ const box=modal(esc(key)+' ('+list.length+')');let at=0;
+ const more=()=>{box.querySelector('.kdmore')?.remove();list.slice(at,at+=60).forEach(c=>btn(label(c),()=>{closeModal();fxCardModal(c.id)},box));if(at<list.length)btn('Show more',more,box).classList.add('kdmore')};more();
+}
+const ask=confirmAction;confirmAction=(msg,yes,u)=>ask(msg,yes,u||(/delete|remove|move|merge|clear/i.test(msg)?'Done.':u));
+addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;const a=(b.dataset.action||'')+' '+(b.dataset.k2||'')+' '+(b.dataset.fx||'');
+ if(!/delete|remove|move|drop/i.test(a)||/page-break/.test(a))return;
+ const snap=captureUndo();
+ setTimeout(()=>{if(captureUndo()!==snap&&!document.getElementById('modalOverlay')&&![...document.querySelectorAll('[class*=toast]')].some(x=>/Undo/.test(x.textContent)))offerUndo('Done.',snap)},400);
+},true);
+function check(){
+ const k=document.querySelector('.kdtabs');if(k)[...k.parentNode.children].forEach(c=>{if(/Fun stats|Highlights|collected|artists/i.test(c.querySelector('.section-title')?.textContent||''))c.classList.add('kdstat')});
+ const sp=document.querySelector('[data-action="delete-species"]');
+ if(sp&&!sp.parentNode.querySelector('.kdsp')){const n=sp.dataset.species,w=document.createElement('span');w.className='kdsp';btn('Find cards to buy',()=>{},w).dataset.shop=n;btn('Card story',()=>view(n),w);sp.parentNode.append(w)}
+ const cards=own();if(!cards.length)return;
+ const have=new Set(cards.map(c=>c.species)),has=n=>have.has(n)||STATE.manualOwned[n],fam={},done=[];
+ SPECIES.forEach(x=>{if(!x.baseSpecies)(fam[x.evoFamily]=fam[x.evoFamily]||[]).push(x.name)});
+ Object.values(fam).forEach(f=>{if(f.length>1&&f.every(has))done.push('the '+f[0]+' family')});
+ binderByPage.forEach((rows,page)=>{const p=rows.filter(r=>r.type==='POKÉMON');if(p.length&&p.every(r=>has(r.display)))done.push('binder page '+page)});
+ let old=null;try{old=JSON.parse(localStorage.getItem('kd.done'))}catch(e){}
+ const fresh=old?done.filter(d=>!old.includes(d)):[];
+ try{localStorage.setItem('kd.done',JSON.stringify([...new Set([...(old||[]),...done])]))}catch(e){return}
+ if(fresh.length)setTimeout(()=>toast('🎉 Completed '+fresh.slice(0,3).join(', ')+(fresh.length>3?' and more':'')+'!',5000),1500);
+}
+let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(check,300)}).observe(document.body,{childList:true,subtree:true});check();
 })();
 </script>
 </body>
