@@ -3604,6 +3604,23 @@ function binderNowHTML(species, id){
   const text = !cur ? 'Main binder: nothing yet' : cur.id === id ? 'This card is in the main binder' : `In main binder now: ${esc(cur.set)} #${esc(cur.cardNumber)}`;
   return `<div style="display:flex;align-items:center;gap:8px;margin-top:6px;font-size:12px;">${cur && cur.id !== id ? thumbHTML(cur,'44px') : ''}<span>${text}</span></div>`;
 }
+function artistCards(a){
+  return STATE.collection.filter(c => c.quantity > 0 && fxInfo(c).artist === a)
+    .sort((x,y) => String(x.species||x.productName).localeCompare(String(y.species||y.productName)));
+}
+function openArtistModal(a){
+  const cards = artistCards(a);
+  openModal(esc(a), `<div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;">${cards.map(c => `<button data-fx="card" data-id="${esc(c.id)}" style="border:0;background:none;padding:0;cursor:pointer;width:90px;color:inherit;">${thumbHTML(c,'90px')}<span style="display:block;font-size:11px;">${esc(c.species||c.productName)}<br>${esc(c.set)} #${esc(c.cardNumber)}</span></button>`).join('')}</div>`,
+    `<button class="btn ghost" data-action="close-modal">Close</button><button class="btn accent" data-fx="artist-binder" data-id="${esc(a)}">Make a themed binder</button>`);
+}
+function makeArtistBinder(a){
+  const name = 'Art by ' + a;
+  let bd = STATE.binders.find(x => x.name === name);
+  if(!bd){ bd = { id: uid(), name, cols:3, rows:3, items:[], created: todayISO() }; STATE.binders.push(bd); }
+  artistCards(a).forEach(c => { if(c.species && !bd.items.some(i => i.cardId === c.id)) bd.items.push({ id: uid(), kind:'pokemon', species:c.species, cardId:c.id, newPage:false }); });
+  cbSave(); closeModal();
+  location.hash = '#/binders/' + bd.id;
+}
 function whereButton(c){ return `<button class="btn sm" data-sort="where" data-card="${esc(c.id)}">Choose binder</button>`; }
 function fxCardModal(id){
   const c = STATE.collection.find(x => x.id === id); if(!c) return;
@@ -3640,7 +3657,7 @@ function fxExtrasHTML(){
     + (top.length < 10 ? (wants.some(w => !w.top) ? `<select id="fxAdd" style="margin-top:8px;max-width:100%;"><option value="">Add from your Want list…</option>${wants.filter(w => !w.top).map(w => `<option value="${esc(w.id)}">${esc(w.name)} · ${esc(w.set)}</option>`).join('')}</select>` : (wants.length ? '' : '<p style="font-size:13px;">Add cards to your Want list, then pick your favorites here.</p>')) : '');
 
   const artists = {}; cards.forEach(c => { const a = fxInfo(c).artist; if(a && a !== 'Unknown') artists[a] = (artists[a]||0) + c.quantity; });
-  const art = Object.entries(artists).sort((a,b) => b[1]-a[1]).slice(0,6).map(([a,n]) => line(esc(a), n)).join('') || '<p style="font-size:13px;">Press “Get card pictures” to fill this in.</p>';
+  const art = Object.entries(artists).sort((a,b) => b[1]-a[1]).slice(0,6).map(([a,n]) => line(`<button class="btn sm ghost" data-fx="artist" data-id="${esc(a)}" style="text-decoration:underline;">${esc(a)}</button>`, n)).join('') || '<p style="font-size:13px;">Press “Get card pictures” to fill this in.</p>';
   const album = cards.filter(c => fxInfo(c).img).map(c => `<button data-fx="card" data-id="${esc(c.id)}" style="border:0;background:none;padding:0;cursor:pointer;">${fxImg(fxInfo(c).img, 90)}${finishTag(c)}</button>`).join('');
   const stories = cards.filter(fxStory).map(c => line(`<b>${esc(c.species || c.productName)}</b><br>${esc(fxStory(c))}`, `<button class="btn sm ghost" data-fx="card" data-id="${esc(c.id)}">Open</button>`)).join('') || '<p style="font-size:13px;">Tap a card picture in your Collection to add its story.</p>';
 
@@ -3666,6 +3683,8 @@ function fxExtrasHTML(){
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-fx]'); if(!b) return;
   const id = b.dataset.id, what = b.dataset.fx;
+  if(what === 'artist') return openArtistModal(id);
+  if(what === 'artist-binder') return makeArtistBinder(id);
   if(what === 'fetch') return fxFetch();
   if(what === 'card') return fxCardModal(id);
   const top = wList().filter(w => w.top).sort((a,b) => a.top - b.top), at = top.findIndex(w => w.id === id);
