@@ -2982,7 +2982,7 @@ function render(){
     wants: renderWants,
     binder: renderBinder,
     extras: renderExtras,
-    binders: renderBindersRoute,
+    binders: a => (a && a[0] ? '' : '<button class="btn" data-sort="list" data-to="all" style="margin-bottom:10px;">Share my whole list</button>') + renderBindersRoute(a),
     sections: renderSections,
     duplicates: renderDuplicates,
     balance: renderBalance,
@@ -3621,6 +3621,85 @@ function makeArtistBinder(a){
   cbSave(); closeModal();
   location.hash = '#/binders/' + bd.id;
 }
+var kdTarget = '';
+function kdOwned(w){
+  const n = v => String(v||'').split('/')[0].replace(/^0+/,'').toLowerCase();
+  const t = v => String(v||'').toLowerCase().replace(/^[^:]*:\s*/,'').replace(/scarlet & violet|[^a-z0-9]/g,'');
+  return STATE.collection.find(c => c.quantity > 0 && ((w.img && fxInfo(c).img === w.img) || (n(c.cardNumber) === n(w.num) && t(c.set) === t(w.set)))) || null;
+}
+function kdTargetOptions(){
+  return '<option value="">Choose a binder…</option>' + [...(STATE.binders||[]).map(b => ['b:'+b.id, b.name]), ...sortThemes().map(t => ['t:'+t, t])]
+    .map(([k,n]) => `<option value="${esc(k)}" ${k===kdTarget?'selected':''}>${esc(n)}</option>`).join('');
+}
+function kdAdd(cards, species){
+  if(!kdTarget) return toast('Choose a binder first.');
+  const snap = captureUndo(); let n = 0;
+  cards.forEach(w => {
+    const have = kdOwned(w), want = { id:w.id, name:w.name, num:w.num, set:w.set, img:w.img||'', species };
+    if(kdTarget.startsWith('t:')){
+      const t = kdTarget.slice(2), all = STATE.settings.tags = STATE.settings.tags || {}, a = all[t] = all[t] || [];
+      const id = have ? have.id : w.id;
+      if(!have) (STATE.settings.wantCards = STATE.settings.wantCards || {})[w.id] = want;
+      if(!a.includes(id)){ a.push(id); n++; }
+    } else {
+      const b = cbGet(kdTarget.slice(2));
+      if(b && !b.items.some(i => (i.want && i.want.id === w.id) || (have && i.cardId === have.id))){
+        b.items.push({ id:uid(), kind:'pokemon', species, cardId:null, want, newPage:false }); n++;
+      }
+    }
+  });
+  persist('settings'); cbSave(); offerUndo(n + (n === 1 ? ' card' : ' cards') + ' added.', snap);
+}
+function listEntries(key){
+  const out = new Map();
+  const add = (sp, card) => {
+    if(!sp) return;
+    if(!out.has(sp)) out.set(sp, new Map());
+    if(card) out.get(sp).set(card.text, card.have);
+  };
+  const card = (set, num, have, extra) => ({ text: `${set} #${num}${extra ? ' ' + extra : ''}`, have });
+  if(key === 'all' || key.startsWith('b:')) (STATE.binders||[]).filter(b => key === 'all' || key === 'b:'+b.id).forEach(b => b.items.filter(i => i.kind === 'pokemon').forEach(i => {
+    const c = cbCardOf(i);
+    add(i.species, c ? card(c.set, c.cardNumber, true, c.variance) : i.want ? card(i.want.set, i.want.num, false) : null);
+  }));
+  sortThemes().filter(t => key === 'all' || key === 't:'+t).forEach(t => (window.kdCardsFor ? window.kdCardsFor(t) : []).filter(Boolean).forEach(c => {
+    if(c.want || c.set === undefined){
+      const w = (STATE.settings.wantCards||{})[c.id] || {};
+      add(w.species || c.species, w.set ? card(w.set, w.num, !c.want) : null);
+    } else add(c.species, card(c.set, c.cardNumber, true, c.variance));
+  }));
+  return [...out].sort((a,b) => a[0].localeCompare(b[0]));
+}
+function listTitle(key){ return key === 'all' ? 'Everything I’m collecting' : key.startsWith('t:') ? key.slice(2) : (cbGet(key.slice(2))||{}).name || 'Binder'; }
+function listHTML(key){
+  const done = STATE.settings.complete || {};
+  return listEntries(key).map(([sp,cards]) => `<p style="margin:8px 0 2px;"><b>${done[sp] ? `<s>${esc(sp)}</s>` : esc(sp)}</b></p>${[...cards].map(([t,have]) => `<div style="margin-left:14px;">${have ? `<s>${esc(t)}</s> ✓` : esc(t)}</div>`).join('')}`).join('') || '<p>Nothing in this list yet.</p>';
+}
+function listText(key){
+  const x = v => [...v].map(ch => ch + '\u0336').join('');
+  const done = STATE.settings.complete || {};
+  return listTitle(key) + '\n' + listEntries(key).map(([sp,cards]) => '\n' + (done[sp] ? x(sp) : sp) + [...cards].map(([t,have]) => '\n   ' + (have ? '✅ ' + x(t) : '• ' + t)).join('')).join('');
+}
+function openList(key){
+  openModal(esc(listTitle(key)), `<p style="font-size:13px;">Crossed off means I have it.</p>${listHTML(key)}`,
+    `<button class="btn ghost" data-action="close-modal">Close</button><button class="btn" data-sort="listfile" data-to="${esc(key)}">Save as file</button><button class="btn accent" data-sort="listshare" data-to="${esc(key)}">Share</button>`);
+}
+function listShare(key){
+  const text = listText(key);
+  const copy = () => navigator.clipboard.writeText(text).then(() => toast('List copied. Paste it into a message.'), () => toast('Could not copy. Use Save as file.'));
+  if(navigator.share) navigator.share({ title: listTitle(key), text }).catch(e => { if(e.name !== 'AbortError') copy(); });
+  else copy();
+}
+function listFile(key){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(listTitle(key))}</title><body style="font-family:sans-serif;padding:16px;"><h1>${esc(listTitle(key))}</h1><p>Crossed off means I have it.</p>${listHTML(key)}`], {type:'text/html'}));
+  a.download = listTitle(key).replace(/[^\w ]+/g,'').trim() + ' list.html';
+  a.click();
+}
+function openAddSpecific(key){
+  openSpeciesPicker({ title:'Which Pokémon?', confirmLabel:'Show its cards', have:new Set(), family:false,
+    onDone: names => { kdTarget = key; if(names[0]) setTimeout(() => fxShop(names[0]), 50); } });
+}
 function whereButton(c){ return `<button class="btn sm" data-sort="where" data-card="${esc(c.id)}">Choose binder</button>`; }
 function fxCardModal(id){
   const c = STATE.collection.find(x => x.id === id); if(!c) return;
@@ -3723,17 +3802,24 @@ async function fxShop(species){
       if(sort) list.sort((a,b) => (a.m == null ? 1e9 : a.m) - (b.m == null ? 1e9 : b.m));
       box.innerHTML = !list.length ? '<p>No cards found under this name.</p>' : `
         <p><b>${list.length} cards found, you own ${list.filter(owned).length}</b></p>
+        <p>Add to: <select id="kdTo" style="max-width:100%;">${kdTargetOptions()}</select> <button class="btn sm" id="kdAddAll">Add all of these</button></p>
         <p><button class="btn sm" id="kdAll">Want all I don't own</button></p>
         ${sort ? '' : '<p><button class="btn sm ghost" id="fxCheap">Cheapest first</button></p>'}
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;">${list.map((w,i) => `<div style="text-align:center;font-size:12px;${owned(w) ? 'box-shadow:0 4px 14px #0008;border-radius:8px;padding:4px;' : ''}">
           ${owned(w) ? '<div><b>✓ You own this</b></div>' : ''}${w.img ? fxImg(w.img, 130) : ''}<div><b>${esc(w.name)}</b><br>${esc(w.set)} #${esc(w.num)}<br>${wMoney(w.m)}${w.artist ? '<br>Art by ' + esc(w.artist) : ''}</div>
           ${wList().some(x => x.id === w.id) ? '<div>✓ On Want list</div>' : `<button class="btn sm" data-want="${i}">Want this</button>`}
+          <button class="btn sm ghost" data-bind="${i}">Add to binder</button>
           <div><a href="https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(w.name + ' ' + w.num + ' ' + w.set)}&_sacat=183454" target="_blank" rel="noopener">eBay</a>${w.tcg ? ` · <a href="${esc(w.tcg)}" target="_blank" rel="noopener">TCGplayer</a>` : ''}</div>
         </div>`).join('')}</div>`;
       box.querySelectorAll('[data-want]').forEach(b => b.addEventListener('click', () => {
         const w = Object.assign({}, list[+b.dataset.want]); delete w.artist;
         wList().push(w); persist('settings'); toast('Added to your Want list.'); paint(false);
       }));
+      box.querySelector('#kdTo')?.addEventListener('change', e => { kdTarget = e.target.value; });
+      box.querySelector('#kdAddAll')?.addEventListener('click', () => kdAdd(list, species));
+      box.querySelectorAll('[data-bind]').forEach(b => b.addEventListener('click', () => kdAdd([list[+b.dataset.bind]], species)));
+      if(list.length && list.every(owned)){ (STATE.settings.complete = STATE.settings.complete || {})[species] = 1; persist('settings'); }
+      else if(STATE.settings.complete && STATE.settings.complete[species]){ delete STATE.settings.complete[species]; persist('settings'); }
       box.querySelector('#kdAll')?.addEventListener('click', () => {
         const add = list.filter(w => !owned(w) && !wList().some(x => x.id === w.id));
         if(!add.length) return toast('Nothing new to add.');
@@ -3742,7 +3828,7 @@ async function fxShop(species){
         persist('settings'); offerUndo('Added ' + add.length + ' cards to your Want list.', snap); paint(false);
       });
       const jpBox = document.createElement('div'); box.append(jpBox);
-      const jpButton = document.createElement('button'); jpButton.className = 'btn sm'; jpButton.textContent = 'Show Japan-only cards'; jpBox.append(jpButton);
+      const jpButton = document.createElement('button'); jpButton.className = 'btn sm'; jpButton.textContent = 'Show Japanese cards'; jpBox.append(jpButton);
       const showJp = async () => {
         jpOpen = true; jpBox.textContent = 'Looking for Japanese cards…';
         try{
@@ -3750,19 +3836,20 @@ async function fxShop(species){
             const found = []; let page = 1, r;
             do{ r = await fetchJSONTimeout('https://api.carddex.dev/v1/cards?catalog=ja&q=' + encodeURIComponent(name) + '&pageSize=250&page=' + page++, 30000); if(!r || !r.data) throw 0; found.push(...r.data); }while(r.data.length === 250 && page <= 5);
             const word = new RegExp('(^|[^a-z])' + name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '($|[^a-z])');
-            jp = found.filter(c => c.english_id === null && word.test(String(c.name_en || '').toLowerCase()));
+            jp = found.filter(c => word.test(String(c.name_en || '').toLowerCase())).sort((a,b) => (a.english_id ? 1 : 0) - (b.english_id ? 1 : 0));
           }
           if(!jpBox.isConnected) return;
-          jpBox.innerHTML = `<p><b>${jp.length} Japanese cards with no English version found</b><br>Very new ones may still come out in English. Some have no picture. Card data from CardDex.</p>`;
+          jpBox.innerHTML = `<p><b>${jp.length} Japanese cards found</b><br>Japan-only ones are first. Some have no picture. Card data from CardDex.</p>`;
           const grid = document.createElement('div'); grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px'; jpBox.append(grid);
           jp.forEach(c => {
             const w = { id:c.id, name:c.name_en + ' (Japanese)', num:c.number, set:c.set_name, img:c.image_url || '' };
             const have = owned(w), cell = document.createElement('div'); cell.style.cssText = 'text-align:center;font-size:12px' + (have ? ';box-shadow:0 4px 14px #0008;border-radius:8px;padding:4px' : '');
-            cell.innerHTML = `${have ? '<div><b>✓ You own this</b></div>' : ''}${w.img ? fxImg(w.img, 130) : ''}<div><b>${esc(w.name)}</b><br>${esc(w.set)} #${esc(w.num)}</div>`;
+            cell.innerHTML = `${have ? '<div><b>✓ You own this</b></div>' : ''}${w.img ? fxImg(w.img, 130) : ''}<div><b>${esc(w.name)}</b><br>${esc(w.set)} #${esc(w.num)}<br>${c.english_id ? 'Also printed in English' : 'Japan only'}</div>`;
+            const add = document.createElement('button'); add.className = 'btn sm ghost'; add.textContent = 'Add to binder'; add.onclick = () => kdAdd([w], species);
             const b = document.createElement('button'); b.className = 'btn sm';
             const mark = () => { const on = wList().some(x => x.id === w.id); b.textContent = on ? '✓ On Want list' : 'Want this'; b.disabled = on; };
             b.onclick = () => { wList().push(w); persist('settings'); toast('Added to your Want list.'); mark(); };
-            mark(); cell.append(b); grid.append(cell);
+            mark(); cell.append(b, add); grid.append(cell);
           });
         }catch(e){ jpBox.textContent = 'Could not load Japanese cards. Try again in a minute.'; }
       };
@@ -5643,10 +5730,10 @@ function cbLayout(b){
   });
   return pages;
 }
-function cbCardOf(it){ return it.cardId ? (STATE.collection.find(c => c.id === it.cardId) || null) : null; }
+function cbCardOf(it){ return it.cardId ? (STATE.collection.find(c => c.id === it.cardId) || null) : it.want ? kdOwned(it.want) : null; }
 function cbOwned(it){
   if(it.kind !== 'pokemon') return false;
-  if(it.cardId) return !!cbCardOf(it);
+  if(it.cardId || it.want) return !!cbCardOf(it);
   return isOwned(it.species);
 }
 function cbStats(b){
@@ -5693,6 +5780,8 @@ function renderCustomBinder(args){
       <div><h1>${esc(b.name)}</h1><div class="sub">${b.cols} × ${b.rows} layout · ${s.pockets} pocket${s.pockets===1?'':'s'} · ${s.pages} page${s.pages===1?'':'s'}${s.mons ? ` · ${s.owned} of ${s.mons} Pokémon owned` : ''}</div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn accent" data-cb="add" data-id="${esc(b.id)}">${ICONS.plus} Add Pokémon</button>
+        <button class="btn" data-sort="addcards" data-to="b:${esc(b.id)}">Add specific cards</button>
+        <button class="btn" data-sort="list" data-to="b:${esc(b.id)}">Share list</button>
         <button class="btn ${cbEdit?'accent':''}" data-cb="edit-toggle">${ICONS.edit} ${cbEdit?'Done arranging':'Arrange'}</button>
         <button class="btn" data-cb="settings" data-id="${esc(b.id)}">${ICONS.settings} Settings</button>
       </div>
@@ -7163,6 +7252,10 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-sort]');
   if(!el) return;
   const act = el.dataset.sort, to = el.dataset.to;
+  if(act === 'list') return openList(to);
+  if(act === 'listshare') return listShare(to);
+  if(act === 'listfile') return listFile(to);
+  if(act === 'addcards') return openAddSpecific(to);
   if(act === 'where') return openWhereModal(el.dataset.card);
   if(act === 'to'){ closeModal(); return sortSave(el.dataset.card, to); }
   if(act === 'open'){ location.hash = '#/sort'; return; }
@@ -11511,6 +11604,7 @@ function baseCards(n){
  const extra=list.filter(c=>added.has(c.id));return out.concat(extra);
 }
 window.kdThemes=()=>themes();
+window.kdCardsFor=cardsFor;
 window.kdThemeNames=Object.keys(THEMES);
 if(location.hash.startsWith('#/sort'))setTimeout(render,0);
 const modal=t=>{openModal(t,'<div id="kdth"></div>','');return document.getElementById('kdth')};
@@ -11544,6 +11638,8 @@ function book(n,p){
   if(im){const m=mk('img');m.src=im;m.alt=c.species||c.productName;m.loading='lazy';if(c.want)m.style.opacity='.45';b.append(m);if(!c.want)b.insertAdjacentHTML('beforeend',finishTag(c))}else b.textContent=(c.want?'Want: ':'')+(c.species||c.productName);
   if(c.want){b.title='On your want list';b.style.outline='2px dashed currentColor'}
   if(moving===c.id)b.style.outline='3px solid var(--accent,#e3350d)'}
+ btn('Add cards',()=>{},box).dataset.sort='addcards';box.lastChild.dataset.to='t:'+n;
+ btn('Share list',()=>{},box).dataset.sort='list';box.lastChild.dataset.to='t:'+n;
  box.append(g);if(!list.length)box.append(mk('p','','Nothing here yet. Open a card and tap "'+n+'", or add from your want list.'));
  if(p>0)btn('Previous',()=>book(n,p-1),box);if(p<pages-1)btn('Next',()=>book(n,p+1),box);
  btn(arranging?'Done arranging':'Rearrange',()=>{arranging=!arranging;moving=null;book(n,p)},box);
