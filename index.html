@@ -5820,7 +5820,7 @@ function sortSpeciesList(list, mode){
   else arr.sort((a,b) => (a.dex ?? 99999) - (b.dex ?? 99999) || a.name.localeCompare(b.name));
   return arr;
 }
-const SPK_KINDS = { Cats:/felines/, Dogs:/dogs, wolves/, Foxes:/foxes/, Bears:/bears/, Bunnies:/rabbits/, Rodents:/rodents/, Birds:/bird|chickens|parrots/, Fish:/fish|sharks/, Dragons:/dragon(?!fl)/, Dinosaurs:/dinosaurs/, Frogs:/frogs/, Turtles:/turtles/, Horses:/horses/, Bugs:/insect|butterfl|beetles|bees|spiders|dragonfl/, Ghosts:/ghosts/, Fairies:/fairies/, Flowers:/flowers/ };
+const SPK_KINDS = { Cats:/felidae|felines/, Dogs:/dogs, wolves/, Foxes:/foxes/, Bears:/bears/, Bunnies:/rabbits/, Rodents:/rodents/, Birds:/bird|chickens|parrots/, Fish:/fish|sharks/, Dragons:/dragon(?!fl)/, Dinosaurs:/dinosaurs/, Frogs:/frogs/, Turtles:/turtles/, Horses:/horses/, Bugs:/insect|butterfl|beetles|bees|spiders|dragonfl/, Ghosts:/ghosts/, Fairies:/fairies/, Flowers:/flowers/ };
 function openSpeciesPicker(opts){
   const have = opts.have || null;
   const st = { q:'', g:'', c:'', s:'', d:[], own:'', order: opts.order || 'dex', hide: !!have, fam: false, newPage: false, sel:new Set() };
@@ -5829,7 +5829,7 @@ function openSpeciesPicker(opts){
     const q = norm(st.q);
     return sortSpeciesList(SPECIES.filter(sp => {
       if(st.hide && have && have.has(sp.name)) return false;
-      const kind = (sp.category + ' | ' + (sp.subcategory||'')).toLowerCase();
+      const kind = [sp.category, sp.subcategory, ...(sp.deep||[])].filter(Boolean).join(' | ').toLowerCase();
       if(st.k && !SPK_KINDS[st.k].test(kind)) return false;
       if(st.g && sp.group !== st.g) return false;
       if(st.c && sp.category !== st.c) return false;
