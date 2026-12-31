@@ -3596,6 +3596,12 @@ function openWhereModal(id){
     ${sortThemes().map(t => b('t:'+t, t)).join('')}${(STATE.binders||[]).map(x => b('b:'+x.id, x.name)).join('')}</div>`,
     `<button class="btn ghost" data-action="close-modal">Close</button>`);
 }
+function binderNowHTML(species, id){
+  if(!species) return '';
+  const cur = STATE.picks[species] && STATE.collection.find(x => x.id === STATE.picks[species]);
+  const text = !cur ? 'Main binder: nothing yet' : cur.id === id ? 'This card is in the main binder' : `In main binder now: ${esc(cur.set)} #${esc(cur.cardNumber)}`;
+  return `<div style="display:flex;align-items:center;gap:8px;margin-top:6px;font-size:12px;">${cur && cur.id !== id ? thumbHTML(cur,'44px') : ''}<span>${text}</span></div>`;
+}
 function whereButton(c){ return `<button class="btn sm" data-sort="where" data-card="${esc(c.id)}">Choose binder</button>`; }
 function fxCardModal(id){
   const c = STATE.collection.find(x => x.id === id); if(!c) return;
@@ -6924,7 +6930,7 @@ function renderImport(){
         ${visibleItems.map(it => `
           <tr>
             <td><span class="badge ${it.status}">${statusLabel(it.status)}</span></td>
-            <td>${thumbHTML({...it.row, species:it.species},'44px')} ${esc(it.row.productName)}</td>
+            <td>${thumbHTML({...it.row, species:it.species},'44px')} ${esc(it.row.productName)}${binderNowHTML(it.species, it.id)}</td>
             <td>${esc(it.row.set)} #${esc(it.row.cardNumber)}</td>
             <td>${esc(it.species || '—')}</td>
             <td>${it.row.quantity}</td>
@@ -7326,6 +7332,7 @@ function renderImportRow(it, showSource, dupMap, pairSet, newSpeciesSet){
         </div>
         <div class="set">${esc(c.set)} · #${esc(c.cardNumber)} · ${esc(c.rarity)}${c.variance?(' · '+esc(c.variance)):''}</div>
         <div class="meta">${esc(c.condition)} · Qty ${c.quantity} · Date Added ${esc(c.dateAdded)}${taxLabel ? ' · '+esc(taxLabel) : ''}${showSource ? ' · from '+esc(it.batch.filename||'import') : ''}</div>
+        ${binderNowHTML(c.species, c.id)}
         <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${cardDestinationHTML(c)}${whereButton(c)}${sp ? (() => { const isPick = STATE.picks[sp.name] === c.id; return `<button class="starbtn ${isPick?'active':''}" data-action="toggle-pick" data-card="${esc(c.id)}" data-species="${esc(sp.name)}" title="${isPick?'This card is the main binder pick. Tap to remove it.':'Use this card in the main binder'}" aria-label="${isPick?'Main binder pick for':'Use in main binder for'} ${esc(sp.name)}" aria-pressed="${isPick?'true':'false'}">${isPick?ICONS.star:ICONS.starOutline}<span>${isPick?'In main binder':'Use in main binder'}</span></button>`; })() : ''}</div>
       </div>
     </div>`;
