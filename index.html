@@ -3755,7 +3755,7 @@ function addExtras(id){
   cbSave(); render(); offerUndo(n + ' extra cards added.', snap);
 }
 /* Sorting */
-const ORDERS = { dex:'Pokédex number', alpha:'A–Z', type:'Type', final:'Final evolution type', gen:'Generation' };
+const ORDERS = { dex:'Pokédex number', alpha:'A–Z', type:'Type', final:'Final evolution type', gen:'Generation', tax:'Category order' };
 function finalForm(sp){ return SPECIES.filter(x => !x.baseSpecies && x.evoFamily === sp.evoFamily).sort((a,b) => (b.evoOrder||0)-(a.evoOrder||0))[0] || sp; }
 function orderKey(how){
   const cache = new Map();
@@ -3770,10 +3770,29 @@ function orderKey(how){
     cache.set(name, k); return k;
   };
 }
-function sortBy(list, how){ const k = orderKey(how); return list.sort((a,b) => String(k(a.species)).localeCompare(String(k(b.species)))); }
-function openSort(id){ openModal('Sort this binder', `<div style="display:flex;flex-wrap:wrap;gap:8px;">${Object.entries(ORDERS).map(([k,v]) => act('dosort', id+'|'+k, v)).join('')}</div>`, ''); }
+function taxKey(name){
+  const sp = speciesByName.get(name) || {}, p = (a, v) => String((a||[]).indexOf(v) + 1).padStart(3,'0');
+  return p(GROUP_ORDER, sp.group) + p(CATEGORY_ORDER[sp.group], sp.category) + p(SUBCATEGORY_ORDER[sp.category], sp.subcategory) + (sp.so || sp.dex || 0).toFixed(4).padStart(12,'0');
+}
+function groupBinder(id, depth){
+  const b = cbGet(id), snap = captureUndo(), groups = new Map();
+  b.items.filter(i => i.kind === 'pokemon').sort((x,y) => taxKey(x.species).localeCompare(taxKey(y.species))).forEach(i => {
+    const sp = speciesByName.get(i.species) || {};
+    const path = [sp.category, sp.subcategory === NO_SUB ? null : sp.subcategory, ...(sp.deep||[])].filter(Boolean).slice(0, depth);
+    const key = path.join(' › ') || 'Other';
+    if(!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ ...i, newPage:false });
+  });
+  b.items = [...groups].flatMap(([key, items], n) => [{ id:'grp' + Date.now().toString(36) + n, kind:'label', text:key.split(' › ').pop(), newPage:true }, ...items]);
+  cbSave(); closeModal(); render(); offerUndo('Grouped into ' + groups.size + ' sections.', snap);
+}
+function sortBy(list, how){
+  if(how === 'tax') return list.sort((a,b) => taxKey(a.species).localeCompare(taxKey(b.species))); const k = orderKey(how); return list.sort((a,b) => String(k(a.species)).localeCompare(String(k(b.species)))); }
+function openSort(id){ openModal('Sort this binder', `<div style="display:flex;flex-wrap:wrap;gap:8px;">${Object.entries(ORDERS).map(([k,v]) => act('dosort', id+'|'+k, v)).join('')}</div><p>Or group into sections, each with a title card on a new page:</p><div style="display:flex;flex-wrap:wrap;gap:8px;">${[[1,'Category'],[2,'Subcategory'],[3,'One level deeper'],[99,'Deepest level']].map(([n,v]) => act('dosort', id+'|g'+n, 'By ' + v)).join('')}</div>`, ''); }
 function doSort(v){
-  const [id, how] = v.split('|'), b = cbGet(id), snap = captureUndo();
+  const [id, how] = v.split('|');
+  if(/^g\d+$/.test(how)) return groupBinder(id, +how.slice(1));
+  const b = cbGet(id), snap = captureUndo();
   b.items = sortBy(b.items.filter(i => i.kind === 'pokemon'), how).map(i => ({ ...i, newPage:false }));
   cbSave(); closeModal(); render(); offerUndo('Sorted by ' + ORDERS[how] + '. Title cards and blanks were removed.', snap);
 }
@@ -4518,6 +4537,7 @@ function openAddSpeciesModal(prefill){
       <div class="field"><label>Subcategory</label>
         <select id="newSpSubcategory" ${!state.category?'disabled':''}><option value="">— choose —</option><option value="${NO_SUB}" ${state.subcategory===NO_SUB?'selected':''}>No subcategory — file directly in the category</option>${subs.map(s=>`<option value="${esc(s)}" ${state.subcategory===s?'selected':''}>${esc(s)}</option>`).join('')}</select>
       </div>
+      ${deepHTML(state.group, state.category, state.subcategory, state.d || (state.d = []), '— none —')}
       <p style="font-size:12px;color:var(--ink-soft);margin-top:6px;">It gets its own pocket in the binder, placed with its evolution line inside the category you choose.</p>
     `;
   }
@@ -4528,9 +4548,10 @@ function openAddSpeciesModal(prefill){
     wire();
   }
   function wire(){
-    $('#newSpGroup').addEventListener('change', e => { sync(); state.group = e.target.value; state.category=''; state.subcategory=''; paint(); });
-    $('#newSpCategory').addEventListener('change', e => { sync(); state.category = e.target.value; state.subcategory=''; paint(); });
-    $('#newSpSubcategory').addEventListener('change', e => { state.subcategory = e.target.value; });
+    $('#newSpGroup').addEventListener('change', e => { sync(); state.group = e.target.value; state.category=''; state.subcategory=''; state.d = []; paint(); });
+    $('#newSpCategory').addEventListener('change', e => { sync(); state.category = e.target.value; state.subcategory=''; state.d = []; paint(); });
+    $('#newSpSubcategory').addEventListener('change', e => { sync(); state.subcategory = e.target.value; state.d = []; paint(); });
+    wireDeep($('#addSpBody'), state.d || (state.d = []), () => { sync(); paint(); });
     $('#newSpName').addEventListener('change', () => {
       sync();
       const rel = !state.base && state.name.trim() ? findRelative(state.name.trim(), null) : null;
@@ -4603,6 +4624,7 @@ function openAddSpeciesModal(prefill){
     persist('customSpecies');
     STATE.categoryOverrides[sp.name] = { group: sp.group, category: sp.category, subcategory: sp.subcategory };
     persist('categoryOverrides');
+    if(state.d && state.d.length){ const made = SPECIES.find(x => x.name === name); if(made) setDeep([made], state.d); }
     rebuildBinder();
     closeModal();
     const slot = binderSlotBySpecies.get(name);
@@ -5557,18 +5579,46 @@ function openMoveSectionModal(level, g, c, s){
 }
 
 /* ---------- a shared three-step "Group > Category > Subcategory" chooser ---------- */
+function deepHTML(g, c, sub, path, any){
+  const pool = SPECIES.filter(x => x.group === g && x.category === c && x.subcategory === sub);
+  let out = '';
+  for(let i = 0; ; i++){
+    const vals = [...new Set(pool.filter(x => path.slice(0,i).every((v,j) => (x.deep||[])[j] === v)).map(x => (x.deep||[])[i]).filter(Boolean))];
+    if(!vals.length) break;
+    out += `<div class="field"><label>${i ? 'Deeper still' : 'Deeper level'}</label><select data-deep="${i}" aria-label="Deeper level ${i+1}"><option value="">${any}</option>${vals.map(v => `<option value="${esc(v)}" ${path[i]===v?'selected':''}>${esc(v)}</option>`).join('')}</select></div>`;
+    if(!path[i]) break;
+  }
+  return out;
+}
+function wireDeep(root, path, done){
+  root.querySelectorAll('[data-deep]').forEach(el => el.addEventListener('change', () => { path.splice(+el.dataset.deep, path.length, ...(el.value ? [el.value] : [])); done(); }));
+}
+const deepKey = sp => [sp.group, sp.category, sp.subcategory].join('|');
+function setDeep(list, path){
+  if(!taxNewActive()) return;
+  const edits = STATE.settings.taxEdits || (STATE.settings.taxEdits = {});
+  const moving = new Set(list.map(x => x.name));
+  list.forEach((sp, n) => {
+    const kin = SPECIES.filter(x => !moving.has(x.name) && deepKey(x) === deepKey(sp) && path.every((v,i) => (x.deep||[])[i] === v));
+    if(kin.length) sp.so = Math.max(...kin.map(x => x.so || 0)) + 0.0001 * (n + 1);
+    sp.deep = path.slice();
+    edits[sp.name] = { so: sp.so, deep: path.slice(), at: deepKey(sp) };
+  });
+  persist('settings');
+}
 function taxPathFields(prefix, st, ex){
   ex = ex || {};
   const groups = GROUP_ORDER.filter(x => x !== ex.group);
   const cats = (CATEGORY_ORDER[st.g]||[]).filter(x => x !== ex.cat);
   const subs = st.c ? subsOf(st.c).filter(x => !(ex.sub && st.c === ex.subCat && x === ex.sub)) : [];
   const sel = (id, label, vals, cur, dis, noneOpt) => `<div class="field"><label>${label}</label><select id="${prefix}${id}" ${dis?'disabled':''}><option value="">— choose —</option>${noneOpt ? `<option value="${NO_SUB}" ${cur===NO_SUB?'selected':''}>No subcategory — file directly in the category</option>` : ''}${vals.map(v => `<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(v)}</option>`).join('')}</select></div>`;
-  return sel('G','Group',groups,st.g,false) + sel('C','Category',cats,st.c,!st.g) + sel('S','Subcategory',subs,st.s,!st.c,true);
+  return sel('G','Group',groups,st.g,false) + sel('C','Category',cats,st.c,!st.g) + sel('S','Subcategory',subs,st.s,!st.c,true) + `<div id="${prefix}D">${deepHTML(st.g, st.c, st.s, st.d || (st.d = []), '— none —')}</div>`;
 }
 function wireTaxPathFields(prefix, st, repaint){
-  $('#'+prefix+'G')?.addEventListener('change', e => { st.g = e.target.value; st.c = ''; st.s = ''; repaint(); });
-  $('#'+prefix+'C')?.addEventListener('change', e => { st.c = e.target.value; st.s = ''; repaint(); });
-  $('#'+prefix+'S')?.addEventListener('change', e => { st.s = e.target.value; });
+  $('#'+prefix+'G')?.addEventListener('change', e => { st.g = e.target.value; st.c = ''; st.s = ''; st.d = []; repaint(); });
+  $('#'+prefix+'C')?.addEventListener('change', e => { st.c = e.target.value; st.s = ''; st.d = []; repaint(); });
+  $('#'+prefix+'S')?.addEventListener('change', e => { st.s = e.target.value; st.d = []; repaint(); });
+  const box = $('#'+prefix+'D'); if(box) wireDeep(box, st.d, repaint);
 }
 
 /* ---------- delete ---------- */
@@ -5613,6 +5663,7 @@ function openDeleteSectionModal(level, g, c, s){
       if(!st.g || !st.c || !st.s){ toast('Choose where the Pokémon should go.'); return; }
       closeModal();
       placeSpecies(list, st.g, st.c, st.s);
+      if(st.d.length) setDeep(list, st.d);
       removeSectionFromTaxonomy(level, g, c, s);
       taxCommit(`“${name}” deleted — ${list.length} Pokémon moved to “${st.s === NO_SUB ? st.c : st.s}”.`);
     } else {
@@ -5639,7 +5690,7 @@ function openFixOrphansModal(){
   wireTaxPathFields('fx', st, paint);
   $('#fxGo').addEventListener('click', () => {
     if(!st.g || !st.c || !st.s){ toast('Choose a group, category and subcategory.'); return; }
-    closeModal(); placeSpecies(orphans, st.g, st.c, st.s); taxCommit(`${orphans.length} Pokémon filed in “${st.s === NO_SUB ? st.c : st.s}”.`);
+    closeModal(); placeSpecies(orphans, st.g, st.c, st.s); if(st.d && st.d.length) setDeep(orphans, st.d); taxCommit(`${orphans.length} Pokémon filed in “${st.s === NO_SUB ? st.c : st.s}”.`);
   });
 }
 
@@ -5772,7 +5823,7 @@ function sortSpeciesList(list, mode){
 const SPK_KINDS = { Cats:/felines/, Dogs:/dogs, wolves/, Foxes:/foxes/, Bears:/bears/, Bunnies:/rabbits/, Rodents:/rodents/, Birds:/bird|chickens|parrots/, Fish:/fish|sharks/, Dragons:/dragon(?!fl)/, Dinosaurs:/dinosaurs/, Frogs:/frogs/, Turtles:/turtles/, Horses:/horses/, Bugs:/insect|butterfl|beetles|bees|spiders|dragonfl/, Ghosts:/ghosts/, Fairies:/fairies/, Flowers:/flowers/ };
 function openSpeciesPicker(opts){
   const have = opts.have || null;
-  const st = { q:'', g:'', c:'', s:'', own:'', order: opts.order || 'dex', hide: !!have, fam: false, newPage: false, sel:new Set() };
+  const st = { q:'', g:'', c:'', s:'', d:[], own:'', order: opts.order || 'dex', hide: !!have, fam: false, newPage: false, sel:new Set() };
   const MAXROWS = 150;
   function matches(){
     const q = norm(st.q);
@@ -5783,6 +5834,7 @@ function openSpeciesPicker(opts){
       if(st.g && sp.group !== st.g) return false;
       if(st.c && sp.category !== st.c) return false;
       if(st.s && sp.subcategory !== st.s) return false;
+      if(!st.d.every((v,i) => (sp.deep||[])[i] === v)) return false;
       if(st.own === 'yes' && !isOwned(sp.name)) return false;
       if(st.own === 'no' && isOwned(sp.name)) return false;
       if(q && !(norm(sp.name).includes(q) || String(sp.dex) === q || (q.length > 2 && new RegExp('\\b' + q.replace(/[^a-z ]/g,'')).test(kind)))) return false;
@@ -5800,6 +5852,7 @@ function openSpeciesPicker(opts){
         <select id="spkG">${opt(GROUP_ORDER, st.g, 'All groups')}</select>
         <select id="spkC" ${st.g?'':'disabled'}>${opt(cats, st.c, 'All categories')}</select>
         <select id="spkS" ${st.c?'':'disabled'}>${opt(subs, st.s, 'All subcategories')}</select>
+        ${st.s ? deepHTML(st.g, st.c, st.s, st.d, 'All') : ''}
         <select id="spkOwn"><option value="">Owned and missing</option><option value="yes" ${st.own==='yes'?'selected':''}>Owned only</option><option value="no" ${st.own==='no'?'selected':''}>Missing only</option></select>
         <select id="spkOrder"><option value="dex" ${st.order==='dex'?'selected':''}>In Pokédex order</option><option value="alpha" ${st.order==='alpha'?'selected':''}>A–Z</option><option value="binder" ${st.order==='binder'?'selected':''}>In main-binder order</option></select>
       </div>`;
@@ -5831,9 +5884,10 @@ function openSpeciesPicker(opts){
   function wireTop(){
     $('#spkTop').querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click', () => { st.k = st.k === b.dataset.kind ? '' : b.dataset.kind; paintTop(); }));
     $('#spkQ').addEventListener('input', e => { st.q = e.target.value; paintList(); });
-    $('#spkG').addEventListener('change', e => { st.g = e.target.value; st.c = ''; st.s = ''; paintTop(); });
-    $('#spkC').addEventListener('change', e => { st.c = e.target.value; st.s = ''; paintTop(); });
-    $('#spkS').addEventListener('change', e => { st.s = e.target.value; paintList(); });
+    $('#spkG').addEventListener('change', e => { st.g = e.target.value; st.c = ''; st.s = ''; st.d = []; paintTop(); });
+    $('#spkC').addEventListener('change', e => { st.c = e.target.value; st.s = ''; st.d = []; paintTop(); });
+    $('#spkS').addEventListener('change', e => { st.s = e.target.value; st.d = []; paintTop(); });
+    wireDeep($('#spkTop'), st.d, paintTop);
     $('#spkOwn').addEventListener('change', e => { st.own = e.target.value; paintList(); });
     $('#spkOrder').addEventListener('change', e => { st.order = e.target.value; paintList(); });
   }
@@ -6159,6 +6213,8 @@ function openRecategorizeModal(names){
   if(!specs.length) return;
   const common = field => { const vals = new Set(specs.map(s=>s[field])); return vals.size===1 ? [...vals][0] : ''; };
   const state = { group: common('group'), category: common('category'), subcategory: common('subcategory') };
+  state.d = []; state.dt = false;
+  for(let i = 0; ; i++){ const v = (specs[0].deep||[])[i]; if(!v || !specs.every(s => (s.deep||[])[i] === v)) break; state.d.push(v); }
 
   function body(){
     const cats = CATEGORY_ORDER[state.group] || [];
@@ -6185,14 +6241,16 @@ function openRecategorizeModal(names){
           ${subs.map(x=>`<option value="${esc(x)}" ${state.subcategory===x?'selected':''}>${esc(x)}</option>`).join('')}
         </select>
       </div>
+      ${deepHTML(state.group, state.category, state.subcategory, state.d, '— none —')}
       <p style="font-size:12px;color:var(--ink-soft);margin-top:8px;">${specs.length===1 ? esc(specs[0].name) : specs.length+' Pokémon selected — this moves all of them together.'}</p>
     `;
   }
   function paint(){ $('#rcBody').innerHTML = body(); wire(); }
   function wire(){
-    $('#rcGroup')?.addEventListener('change', e => { state.group = e.target.value; state.category=''; state.subcategory=''; paint(); });
-    $('#rcCategory')?.addEventListener('change', e => { state.category = e.target.value; state.subcategory=''; paint(); });
-    $('#rcSubcategory')?.addEventListener('change', e => { state.subcategory = e.target.value; });
+    $('#rcGroup')?.addEventListener('change', e => { state.group = e.target.value; state.category=''; state.subcategory=''; state.d.length = 0; paint(); });
+    $('#rcCategory')?.addEventListener('change', e => { state.category = e.target.value; state.subcategory=''; state.d.length = 0; paint(); });
+    $('#rcSubcategory')?.addEventListener('change', e => { state.subcategory = e.target.value; state.d.length = 0; paint(); });
+    wireDeep($('#rcBody'), state.d, () => { state.dt = true; paint(); });
   }
 
   openModal('Recategorize', `<div id="rcBody">${body()}</div>`,
@@ -6204,6 +6262,7 @@ function openRecategorizeModal(names){
     const all = extraSpecs ? specs.concat(extraSpecs) : specs;
     all.forEach(sp => { Object.assign(sp, ov); STATE.categoryOverrides[sp.name] = ov; });
     persist('categoryOverrides');
+    if(state.dt) setDeep(all, state.d);
     rebuildBinder();
     closeModal();
     toast(all.length===1 ? `${all[0].name} recategorized.` : `${all.length} Pokémon recategorized.`);
@@ -10485,6 +10544,8 @@ function taxNewRefresh(){
     const last = kin.reduce((a,b) => b.so > a.so ? b : a);
     sp.so = last.so + 0.001 * (++n); sp.deep = (last.deep || []).slice();
   });
+  const mine = (STATE.settings && STATE.settings.taxEdits) || {};
+  SPECIES.forEach(sp => { const e = mine[sp.name]; if(e && e.at === [sp.group, sp.category, sp.subcategory].join('|')){ sp.deep = (e.deep||[]).slice(); if(typeof e.so === 'number') sp.so = e.so; } });
 }
 function taxNewPreview(){
   const kG = GROUP_ORDER, kC = CATEGORY_ORDER, kS = SUBCATEGORY_ORDER, kR = ROW_CLUSTERS, kO = LAYOUT_OPTS;
