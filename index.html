@@ -2019,7 +2019,7 @@ function autoAssignSinglePicks(onlySpecies){
   });
   const changed = new Set();
   bySpecies.forEach((cards, species) => {
-    if(cards.length === 1 && !STATE.picks[species]){
+    if(cards.length === 1 && !STATE.picks[species] && !sortPlaced()[cards[0].id]){
       STATE.picks[species] = cards[0].id;
       changed.add(species);
     }
@@ -3001,9 +3001,10 @@ function render(){
     fullart: renderFullArtTool,
     checklist: renderChecklistTool,
     collectr: renderCollectrDiff,
-    import: renderImport,
+    import: a => sortBanner() + renderImport(a),
     reconcile: renderReconcile,
-    history: renderHistory,
+    sort: renderSort,
+    history: a => sortBanner() + renderHistory(a),
     settings: renderSettings,
   };
   const fn = renderers[id] || renderDashboard;
@@ -6494,7 +6495,7 @@ function extrasBySpecies(){
   STATE.collection.forEach(c => {
     if(!c.species) return;
     const isPick = STATE.picks[c.species] === c.id;
-    const extraQty = isPick ? Math.max(0, (c.quantity||0) - 1) : (c.quantity||0);
+    const extraQty = Math.max(0, (c.quantity||0) - (isPick ? 1 : 0) - (sortPlaced()[c.id] === 'themed' ? 1 : 0));
     if(extraQty <= 0) return;
     if(!map.has(c.species)) map.set(c.species, []);
     const arr = map.get(c.species);
@@ -6961,6 +6962,14 @@ function finishCommit(){
   toast(`Import complete — ${batch.added} new, ${batch.updated} updated.${batch.older ? ' '+batch.older+' older cards added (not counted as new).' : ''}${batch.heldBack ? ' '+batch.heldBack+' held back (removed in the app, still in Collectr).' : ''}`);
   resetImportState();
   if(STATE.settings.autoBackup){ setTimeout(() => { exportBackup(); toast('Backup downloaded.'); updateSidebarFoot(); }, 400); }
+  const fresh = [...(batch.newIds||[]), ...(batch.updatedIds||[])];
+  if(fresh.length){
+    STATE.settings.sortQueue = [...new Set([...sortQueue(), ...fresh])];
+    STATE.settings.sortReturn = '#/history/' + batch.id;
+    persist('settings'); sortAt = 0;
+    location.hash = '#/sort';
+    return;
+  }
   const needsReconcile = speciesNeedingPickReconciliation(touchedSpecies);
   if(needsReconcile.length){
     reconcileQueue = needsReconcile;
@@ -6970,6 +6979,130 @@ function finishCommit(){
     location.hash = '#/history/' + batch.id;
   }
 }
+
+/* ---- Sort new cards: Main binder, a themed binder, or Extras ---- */
+var sortAt = 0;
+function sortPlaced(){ return (STATE.settings && STATE.settings.sortPlaced) || {}; }
+function sortQueue(){ return (STATE.settings && STATE.settings.sortQueue) || []; }
+function sortCards(){
+  const cards = sortQueue().map(id => STATE.collection.find(c => c.id === id)).filter(Boolean);
+  const name = c => c.species || c.productName || '';
+  if(STATE.settings.sortOrder === 'az') cards.sort((a,b) => name(a).localeCompare(name(b)));
+  else cards.sort((a,b) => String(a.dateAdded||'').localeCompare(String(b.dateAdded||'')));
+  return cards;
+}
+function sortBanner(){
+  const n = sortCards().length;
+  return n ? `<button class="btn accent" data-sort="open" style="margin-bottom:10px;">Sort new cards (${n})</button>` : '';
+}
+function sortThemes(){ return window.kdThemeNames || []; }
+function sortSuggestions(c){
+  const out = [];
+  if(!c.species) return out;
+  const low = c.species.toLowerCase();
+  (STATE.binders||[]).forEach(b => {
+    const n = b.items.filter(i => i.species === c.species && i.cardId !== c.id).length;
+    if(n || b.name.toLowerCase().includes(low)) out.push({ key:'b:'+b.id, name:b.name, n });
+  });
+  sortThemes().forEach(t => {
+    const ids = (STATE.settings.tags||{})[t] || [];
+    const n = STATE.collection.filter(x => x.id !== c.id && x.species === c.species && ids.includes(x.id)).length;
+    if(n) out.push({ key:'t:'+t, name:t, n });
+  });
+  return out.sort((a,b) => b.n - a.n);
+}
+function sortTile(c, title, empty){
+  const img = c && typeof fxInfo === 'function' && fxInfo(c).img;
+  const sp = c && speciesByName.get(c.species);
+  return `<div style="flex:1;min-width:0;text-align:center;">
+    <div style="font-weight:600;margin-bottom:6px;">${title}</div>
+    ${!c ? `<div class="panel" style="aspect-ratio:5/7;display:flex;align-items:center;justify-content:center;padding:8px;">${empty}</div>`
+      : `${img ? `<img src="${esc(img)}" alt="${esc(c.species||c.productName)}" style="width:100%;border-radius:8px;">` : (sp ? `<div style="position:relative;aspect-ratio:5/7;overflow:hidden;">${speciesImgTag(sp,'pocket-img')}</div>` : '')}
+      <div>${esc(c.species||c.productName)}</div>
+      <div class="set">${esc(c.set)} · #${esc(c.cardNumber)}${c.variance ? ' · '+esc(c.variance) : ''}</div>`}
+  </div>`;
+}
+function renderSort(){
+  const cards = sortCards();
+  if(!cards.length) return `<div class="emptystate card"><h3>All sorted</h3><button class="btn primary" data-sort="done">Continue</button></div>`;
+  sortAt = Math.max(0, Math.min(sortAt, cards.length-1));
+  const c = cards[sortAt];
+  const pickId = c.species && STATE.picks[c.species];
+  const current = pickId && pickId !== c.id ? STATE.collection.find(x => x.id === pickId) : null;
+  const sug = sortSuggestions(c);
+  const az = STATE.settings.sortOrder === 'az';
+  const b = (key, label, cls) => `<button class="btn ${cls||''}" data-sort="to" data-to="${esc(key)}" data-card="${esc(c.id)}">${esc(label)}</button>`;
+  const others = [...sortThemes().map(t => ({ key:'t:'+t, name:t })), ...(STATE.binders||[]).map(x => ({ key:'b:'+x.id, name:x.name }))]
+    .filter(o => !sug.some(x => x.key === o.key));
+  const arts = c.species ? new Set(cardsForSpecies(c.species).map(x => x.set+'|'+x.cardNumber)).size : 0;
+  const row = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;';
+  return `<div class="pagehead"><div><h1>Sort new cards</h1><div class="sub">${sortAt+1} of ${cards.length} left to sort</div></div></div>
+    <div style="${row}margin-bottom:12px;">
+      <button class="btn sm ${az?'accent':''}" data-sort="order" data-to="az">A–Z by Pokémon</button>
+      <button class="btn sm ${az?'':'accent'}" data-sort="order" data-to="in">Order added</button>
+    </div>
+    <div style="display:flex;gap:12px;max-width:520px;">${sortTile(c,'New card','')}${sortTile(current,'In main binder now','Nothing in this spot yet')}</div>
+    ${sug.map(s => `<div class="panel" style="padding:12px;margin-top:12px;">
+      <div>${s.n ? `You’re collecting ${esc(c.species)} art here (${s.n} already).` : `This binder is named for ${esc(c.species)}.`}</div>
+      <div style="${row}">${b(s.key, 'Add to ' + s.name, 'accent')}</div></div>`).join('')}
+    <div style="${row}">
+      ${c.species ? b('main', current ? 'Main binder (swap, old one goes to Extras)' : 'Main binder', 'primary') : ''}
+      ${b('extras','Extras')}
+    </div>
+    <div class="section-title">Themed binders</div>
+    <div style="${row}">${others.map(o => b(o.key, o.name)).join('')}
+      ${c.species && arts >= 3 && !sug.length ? b('new', `Start a ${c.species} binder (${arts} arts owned)`) : ''}</div>
+    <div style="${row}">
+      <button class="btn ghost" data-sort="step" data-to="-1" ${sortAt?'':'disabled'}>Back</button>
+      <button class="btn ghost" data-sort="step" data-to="1" ${sortAt < cards.length-1?'':'disabled'}>Skip</button>
+      <button class="btn ghost" data-sort="done">Finish later</button>
+    </div>`;
+}
+function sortSave(id, to){
+  const c = STATE.collection.find(x => x.id === id);
+  if(!c) return;
+  const undo = captureUndo();
+  const placed = STATE.settings.sortPlaced = sortPlaced();
+  let where = 'Extras';
+  if(to === 'main'){
+    where = 'Main binder';
+    delete placed[id];
+    STATE.picks[c.species] = id;
+  } else {
+    placed[id] = to === 'extras' ? 'extras' : 'themed';
+    if(c.species && STATE.picks[c.species] === id) delete STATE.picks[c.species];
+    if(to.startsWith('t:')){
+      where = to.slice(2);
+      const all = STATE.settings.tags = STATE.settings.tags || {};
+      const a = all[where] = all[where] || [];
+      if(!a.includes(id)) a.push(id);
+    } else if(to !== 'extras'){
+      let bd = cbGet(to.slice(2));
+      if(to === 'new'){ bd = { id: uid(), name: c.species, cols:3, rows:3, items:[], created: todayISO() }; STATE.binders.push(bd); }
+      if(!bd) return;
+      where = bd.name;
+      const slot = bd.items.find(i => i.species === c.species && !i.cardId);
+      if(slot) slot.cardId = id;
+      else if(!bd.items.some(i => i.cardId === id)) bd.items.push({ id: uid(), kind:'pokemon', species:c.species, cardId:id, newPage:false });
+      cbSave();
+    }
+  }
+  STATE.settings.sortQueue = sortQueue().filter(x => x !== id);
+  persist('picks'); persist('settings');
+  render();
+  offerUndo('Saved to ' + where + '.', undo);
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-sort]');
+  if(!el) return;
+  const act = el.dataset.sort, to = el.dataset.to;
+  if(act === 'to') return sortSave(el.dataset.card, to);
+  if(act === 'open'){ location.hash = '#/sort'; return; }
+  if(act === 'done'){ location.hash = STATE.settings.sortReturn || '#/history'; return; }
+  if(act === 'order'){ STATE.settings.sortOrder = to; persist('settings'); sortAt = 0; }
+  if(act === 'step') sortAt += Number(to);
+  render();
+});
 
 /* ============================================================
    Import reconciliation — after an import, any species left with 2+
@@ -11298,7 +11431,7 @@ const THEMES={
 'Then and now':c=>paradox.test(c.species||''),
 'Home regions':c=>/^(Alolan|Galarian|Hisuian|Paldean) /.test(c.species||''),
 'Favorite artists':0,'Family stories':0};
-function cardsFor(n){
+function baseCards(n){
  const all=own(),added=new Set(tags()[n]||[]),f=THEMES[n];let list=all.filter(c=>added.has(c.id)||(f&&f(c)));
  list.sort((a,b)=>String(a.species).localeCompare(String(b.species)));
  const groups=[];
@@ -11309,14 +11442,52 @@ function cardsFor(n){
  const extra=list.filter(c=>added.has(c.id));return out.concat(extra);
 }
 window.kdThemes=()=>themes();
+window.kdThemeNames=Object.keys(THEMES);
+if(location.hash.startsWith('#/sort'))setTimeout(render,0);
 const modal=t=>{openModal(t,'<div id="kdth"></div>','');return document.getElementById('kdth')};
 function themes(){const box=modal('Themed binders');Object.keys(THEMES).forEach(n=>{const k=cardsFor(n).filter(Boolean).length;btn(n+' ('+k+')',()=>book(n,0),box).style.cssText='display:block;width:100%;margin-bottom:8px'})}
+const saved=()=>STATE.settings.wantCards=STATE.settings.wantCards||{};
+const orders=()=>STATE.settings.order=STATE.settings.order||{};
+const nn=v=>String(v||'').split('/')[0].replace(/^0+/,'').toLowerCase();
+function cardsFor(n){
+ let list=baseCards(n);
+ const have=new Set(list.filter(Boolean).map(c=>c.id));
+ (tags()[n]||[]).forEach(id=>{const w=saved()[id];if(!w||have.has(id))return;
+  const o=own().find(c=>nn(c.cardNumber)===nn(w.num)&&String(c.set).toLowerCase()===String(w.set).toLowerCase());
+  if(o&&have.has(o.id))return;list.push({id,species:w.name,img:w.img,want:!o,real:o&&o.id})});
+ const ord=orders()[n];
+ if(ord){const at=c=>{const i=ord.indexOf(c.id);return i<0?1e9:i};list=list.filter(Boolean).sort((a,b)=>at(a)-at(b)||String(a.species).localeCompare(String(b.species)))}
+ return list;
+}
+let moving=null,arranging=false;
 function book(n,p){
- const list=cardsFor(n),pages=Math.max(1,Math.ceil(list.length/9)),box=modal(n+', page '+(p+1)+' of '+pages),g=mk('div','kd33');
- for(let i=0;i<9;i++){const c=list[p*9+i];if(!c){g.append(mk('div'));continue}
-  const b=btn('',()=>{closeModal();fxCardModal(c.id)},g);b.className='';const im=fxInfo(c).img;if(im){const m=mk('img');m.src=im;m.alt=c.species||c.productName;m.loading='lazy';b.append(m)}else b.textContent=c.species||c.productName}
- box.append(g);if(!list.length)box.append(mk('p','','Nothing here yet. Open a card and tap "'+n+'" to add it.'));
- if(p>0)btn('Previous',()=>book(n,p-1),box);if(p<pages-1)btn('Next',()=>book(n,p+1),box);btn('All themes',themes,box);
+ const list=cardsFor(n),pages=Math.max(1,Math.ceil(list.length/9));p=Math.min(p,pages-1);
+ const box=modal(n+', page '+(p+1)+' of '+pages),g=mk('div','kd33');
+ if(arranging)box.append(mk('p','',moving?'Now tap the spot to move it to. You can change pages.':'Tap the card you want to move.'));
+ for(let i=0;i<9;i++){const at=p*9+i,c=list[at];if(!c){g.append(mk('div'));continue}
+  const b=btn('',()=>{
+   if(arranging){
+    if(!moving)moving=c.id;else{const ids=list.filter(Boolean).map(x=>x.id),from=ids.indexOf(moving),to=ids.indexOf(c.id);if(from>=0&&from!==to){ids.splice(to,0,ids.splice(from,1)[0]);orders()[n]=ids;persist('settings')}moving=null}
+    return book(n,p)}
+   if(c.id in saved()&&(tags()[n]||[]).includes(c.id)){if(c.real){closeModal();return fxCardModal(c.real)}return picker(n)}
+   closeModal();fxCardModal(c.id)},g);
+  b.className='';const im=c.img||(c.want?'':fxInfo(c).img);
+  if(im){const m=mk('img');m.src=im;m.alt=c.species||c.productName;m.loading='lazy';if(c.want)m.style.opacity='.45';b.append(m)}else b.textContent=(c.want?'Want: ':'')+(c.species||c.productName);
+  if(c.want){b.title='On your want list';b.style.outline='2px dashed currentColor'}
+  if(moving===c.id)b.style.outline='3px solid var(--accent,#e3350d)'}
+ box.append(g);if(!list.length)box.append(mk('p','','Nothing here yet. Open a card and tap "'+n+'", or add from your want list.'));
+ if(p>0)btn('Previous',()=>book(n,p-1),box);if(p<pages-1)btn('Next',()=>book(n,p+1),box);
+ btn(arranging?'Done arranging':'Rearrange',()=>{arranging=!arranging;moving=null;book(n,p)},box);
+ if(orders()[n])btn('Back to A to Z',()=>{const s=captureUndo();delete orders()[n];persist('settings');offerUndo('Order reset.',s);book(n,0)},box);
+ btn('Add want list cards',()=>picker(n),box);btn('All themes',()=>{arranging=false;moving=null;themes()},box);
+}
+function picker(n){
+ const box=modal('Want list cards for '+n),a=tags()[n]=tags()[n]||[],q=mk('input'),list=mk('div');q.placeholder='Search your want list';q.style.width='100%';box.append(q,list);
+ const all=new Map(Object.entries(saved()).filter(([id])=>a.includes(id)));wList().forEach(w=>all.set(w.id,{name:w.name,num:w.num,set:w.set,img:w.img}));
+ const paint=()=>{list.textContent='';[...all].filter(([,w])=>(w.name+' '+w.set).toLowerCase().includes(q.value.toLowerCase())).forEach(([id,w])=>{
+  const b=btn((a.includes(id)?'✓ ':'')+w.name+', '+w.set+' #'+w.num,()=>{const i=a.indexOf(id);if(i<0){a.push(id);saved()[id]=w}else a.splice(i,1);persist('settings');paint()},list);b.style.cssText='display:block;width:100%;margin-top:6px'});
+  if(!all.size)list.textContent='Your want list is empty.'};
+ q.oninput=paint;paint();btn('Back to binder',()=>book(n,0),box);
 }
 const card=fxCardModal;fxCardModal=id=>{card(id);const t=document.getElementById('fxStoryText');if(!t||!STATE.collection.some(c=>c.id===id))return;
  const w=mk('div','field');w.append(mk('label','','Add to themed binders'));
@@ -11423,6 +11594,30 @@ function hub(){
  w.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px';head.after(w);
 }
 let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(hub,120)}).observe(document.body,{childList:true,subtree:true});hub();
+})()}catch(e){console.error(e)}
+
+;try{(function(){
+const f={q:'',set:'',show:'',sort:''};
+function bar(){
+ if(currentRoute().id!=='wants'||document.querySelector('.kdwf'))return;
+ const L=wList(),rows=[...document.querySelectorAll('[data-k2="want-del"]')].map(b=>({el:b.closest('.card'),w:L.find(x=>x.id===b.dataset.id)})).filter(r=>r.w&&r.el);
+ if(!rows.length)return;
+ const box=document.createElement('div');box.className='kdwf';box.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px';
+ const q=document.createElement('input');q.type='search';q.placeholder='Filter by name';q.value=f.q;box.append(q);
+ const sel=(k,opts)=>{const e=document.createElement('select');opts.forEach(([v,t])=>e.add(new Option(t,v)));e.value=f[k];if(e.selectedIndex<0)e.value=f[k]='';e.onchange=()=>{f[k]=e.value;paint()};box.append(e)};
+ sel('set',[['','All sets'],...[...new Set(rows.map(r=>r.w.set))].sort().map(x=>[x,x])]);
+ sel('show',[['','All cards'],['hit','At your price'],['target','Price set'],['notarget','No price set'],['jp','Japanese']]);
+ sel('sort',[['','Order added'],['name','Name A to Z'],['low','Cheapest first'],['high','Priciest first']]);
+ const count=document.createElement('span');box.append(count);
+ const holder=rows[0].el.parentNode;holder.insertBefore(box,rows[0].el);
+ const tests={hit:w=>w.target!=null&&w.m!=null&&w.m<=w.target,target:w=>w.target!=null,notarget:w=>w.target==null,jp:w=>String(w.id).startsWith('ja-')};
+ const paint=()=>{const order=[...rows];
+  if(f.sort)order.sort((a,b)=>f.sort==='name'?a.w.name.localeCompare(b.w.name):(a.w.m==null)-(b.w.m==null)||(f.sort==='low'?1:-1)*(a.w.m-b.w.m));
+  let n=0;order.forEach(r=>{holder.append(r.el);const ok=r.w.name.toLowerCase().includes(f.q.toLowerCase())&&(!f.set||r.w.set===f.set)&&(!f.show||tests[f.show](r.w));r.el.style.display=ok?'flex':'none';n+=ok});
+  count.textContent=n+' of '+rows.length};
+ q.oninput=()=>{f.q=q.value;paint()};paint();
+}
+let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(bar,120)}).observe(document.body,{childList:true,subtree:true});bar();
 })()}catch(e){console.error(e)}
 
 </script>
