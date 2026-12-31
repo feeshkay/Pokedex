@@ -3500,6 +3500,8 @@ const fxInfo = c => ((STATE.settings.cardInfo || {})[fxKey(c)]) || {};
 const fxStory = c => ((STATE.settings.stories || {})[fxKey(c)]) || '';
 const fxNorm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const fxNum = x => String(x || '').split('/')[0].trim().replace(/^0+(?=.)/, '');
+const finishOf = c => (c && c.variance) || 'Finish not listed';
+const finishTag = c => `<span class="fin" style="display:block;font-size:10px;line-height:1.2;text-align:center;font-weight:600;white-space:normal;">${esc(finishOf(c))}</span>`;
 const fxImg = (src, w) => `<img src="${esc(src)}" alt="" loading="lazy" style="width:${w}px;max-width:100%;border-radius:6px;">`;
 function fxSet(field, c, val){ const o = STATE.settings[field] = STATE.settings[field] || {}; if(val) o[fxKey(c)] = val; else delete o[fxKey(c)]; persist('settings'); }
 let fxBusy = false, fxQuiet = false;
@@ -3568,12 +3570,12 @@ var thumbCards = new Map(), thumbTried = new Set();
 function thumbHTML(c, w){
   const k = fxKey(c), img = fxInfo(c).img;
   thumbCards.set(k, c);
-  return `<span class="cthumb" data-k="${esc(k)}" style="display:inline-block;flex:none;width:${w};aspect-ratio:5/7;vertical-align:middle;border-radius:6px;overflow:hidden;background:rgba(128,128,128,.18);font-size:9px;text-align:center;">${img ? `<img src="${esc(img)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:contain;">` : 'No picture yet'}</span>`;
+  return `<span style="display:inline-block;flex:none;width:${w};vertical-align:middle;"><span class="cthumb" data-k="${esc(k)}" style="display:block;aspect-ratio:5/7;border-radius:6px;overflow:hidden;background:rgba(128,128,128,.18);font-size:9px;text-align:center;">${img ? `<img src="${esc(img)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:contain;">` : 'No picture yet'}</span>${finishTag(c)}</span>`;
 }
 function thumbPaint(){
   document.querySelectorAll('.cthumb').forEach(el => {
     const c = thumbCards.get(el.dataset.k);
-    if(c && !el.firstElementChild && fxInfo(c).img) el.outerHTML = thumbHTML(c, el.style.width);
+    if(c && !el.firstElementChild && fxInfo(c).img) el.innerHTML = `<img src="${esc(fxInfo(c).img)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:contain;">`;
   });
 }
 function thumbLoad(){
@@ -3607,7 +3609,7 @@ function fxCardModal(id){
   const c = STATE.collection.find(x => x.id === id); if(!c) return;
   const i = fxInfo(c);
   openModal(esc(c.species || c.productName), `
-    <div style="text-align:center;">${i.img ? fxImg(i.img, 240) : '<p>No picture yet.</p>'}${i.artist ? `<p style="font-size:12px;">Art by ${esc(i.artist)}</p>` : ''}</div>
+    <div style="text-align:center;">${i.img ? fxImg(i.img, 240) : '<p>No picture yet.</p>'}${finishTag(c)}${i.artist ? `<p style="font-size:12px;">Art by ${esc(i.artist)}</p>` : ''}</div>
     <div class="field"><label>Card story (gift, trade, lucky pack…)</label><textarea id="fxStoryText" rows="3" maxlength="500" style="width:100%;">${esc(fxStory(c))}</textarea></div>
     <div class="field"><label>Use my own photo</label><input type="file" id="fxPhoto" accept="image/*"></div>
   `, `<button class="btn ghost" data-action="close-modal">Cancel</button><button class="btn accent" id="fxSave">Save</button>`);
@@ -3639,7 +3641,7 @@ function fxExtrasHTML(){
 
   const artists = {}; cards.forEach(c => { const a = fxInfo(c).artist; if(a && a !== 'Unknown') artists[a] = (artists[a]||0) + c.quantity; });
   const art = Object.entries(artists).sort((a,b) => b[1]-a[1]).slice(0,6).map(([a,n]) => line(esc(a), n)).join('') || '<p style="font-size:13px;">Press “Get card pictures” to fill this in.</p>';
-  const album = cards.filter(c => fxInfo(c).img).map(c => `<button data-fx="card" data-id="${esc(c.id)}" style="border:0;background:none;padding:0;cursor:pointer;">${fxImg(fxInfo(c).img, 90)}</button>`).join('');
+  const album = cards.filter(c => fxInfo(c).img).map(c => `<button data-fx="card" data-id="${esc(c.id)}" style="border:0;background:none;padding:0;cursor:pointer;">${fxImg(fxInfo(c).img, 90)}${finishTag(c)}</button>`).join('');
   const stories = cards.filter(fxStory).map(c => line(`<b>${esc(c.species || c.productName)}</b><br>${esc(fxStory(c))}`, `<button class="btn sm ghost" data-fx="card" data-id="${esc(c.id)}">Open</button>`)).join('') || '<p style="font-size:13px;">Tap a card picture in your Collection to add its story.</p>';
 
   // Over time: card count comes from the dates added; value is recorded from today on.
@@ -3835,7 +3837,7 @@ function renderDashboard(){
         <div class="cardlist">
           ${topByValue.length ? topByValue.map(c => `
             <div class="cardrow">
-              ${fxInfo(c).img ? `<span data-fx="card" data-id="${esc(c.id)}" style="cursor:pointer;">${fxImg(fxInfo(c).img, 44)}</span>` : ''}
+              ${fxInfo(c).img ? `<span data-fx="card" data-id="${esc(c.id)}" style="cursor:pointer;">${fxImg(fxInfo(c).img, 44)}${finishTag(c)}</span>` : ''}
               <div class="info">
                 <div style="font-family:var(--font-display);font-weight:600;">${esc(c.species||c.productName)}</div>
                 <div class="set">${esc(c.set)} · #${esc(c.cardNumber)} · ${esc(c.condition)}</div>
@@ -3943,7 +3945,7 @@ function renderCardRow(c, dupMap, pairSet){
   const taxLabel = sp ? taxBreadcrumb(sp) : null;
   return `
     <div class="cardrow" data-card="${c.id}">
-      <div class="cardrow-art" data-fx="card" data-id="${c.id}" style="cursor:pointer;" title="Picture and story">${fxInfo(c).img ? fxImg(fxInfo(c).img, 56) : sp ? speciesImgTag(sp,'cardrow-img') : `<div class="imgwrap cardrow-img"><div class="imgfallback">${ICONS.photo}</div></div>`}</div>
+      <div class="cardrow-art" data-fx="card" data-id="${c.id}" style="cursor:pointer;" title="Picture and story">${fxInfo(c).img ? fxImg(fxInfo(c).img, 56) : sp ? speciesImgTag(sp,'cardrow-img') : `<div class="imgwrap cardrow-img"><div class="imgfallback">${ICONS.photo}</div></div>`}${finishTag(c)}</div>
       <div class="info">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span style="font-family:var(--font-display);font-weight:600;">${esc(c.species || c.productName)}</span>
@@ -4723,7 +4725,7 @@ function renderSpeciesDetail(args){
     <div class="crumbs"><span class="c" data-nav="pokedex">Pokédex</span> <span>›</span> <span>${esc(s.name)}</span></div>
     <div class="pagehead">
       <div style="display:flex;gap:16px;align-items:center;">
-        <div class="species-hero">${(c => c && fxInfo(c).img ? `<span data-fx="card" data-id="${esc(c.id)}" style="cursor:pointer;">${fxImg(fxInfo(c).img, 150)}</span>` : speciesImgTag(s,'species-hero-img'))(STATE.picks[s.name] ? pickedCardFor(s.name) : STATE.collection.find(c => c.species === s.name && c.quantity > 0 && fxInfo(c).img))}</div>
+        <div class="species-hero">${(c => c && fxInfo(c).img ? `<span data-fx="card" data-id="${esc(c.id)}" style="cursor:pointer;">${fxImg(fxInfo(c).img, 150)}${finishTag(c)}</span>` : speciesImgTag(s,'species-hero-img'))(STATE.picks[s.name] ? pickedCardFor(s.name) : STATE.collection.find(c => c.species === s.name && c.quantity > 0 && fxInfo(c).img))}</div>
         <div>
           <h1>${esc(s.name)} ${s.variant ? `<span class="badge pick" style="font-size:11px;vertical-align:middle;">${esc(s.variant)}</span>` : ''}</h1>
           <div class="sub">${s.dex ? '#'+String(s.dex).padStart(4,'0') : 'Generation 10 — revealed starter'} · ${esc(displayGeneration(s.generation))}${s.baseSpecies ? ` · variant of ${esc(s.baseSpecies)}` : ''}${fromName ? ` · Evolves from ${esc(fromName)}` : ''}</div>
@@ -6504,7 +6506,7 @@ function renderPocket(slot, editMode, selection, hl){
     <div class="${cls}" data-nav-species="${esc(slot.display)}">
       ${mark ? (mark==='decide' ? `<button class="hl-badge hl-badge-decide" data-action="binder-decide" data-species="${esc(slot.display)}" title="${esc(markLabel[1])}">${markLabel[0]}</button>` : `<span class="hl-badge hl-badge-${mark}" title="${esc(markLabel[1])}">${markLabel[0]}</span>`) : ''}
       ${betterInfo ? `<button class="hl-better-badge ${mark?'under':''}" data-action="binder-better" data-species="${esc(slot.display)}" title="Better version: you also have a nicer finish (reverse holofoil or holofoil) of the same card as the one in your binder. Tap to choose." aria-label="Better version available for ${esc(slot.display)}">▲ BETTER</button>` : ''}
-      ${scan ? `<img class="pocket-scan" src="${esc(scan)}" alt="${esc(slot.display)}" loading="lazy">` : owned && sp ? `<div class="pocket-art">${speciesImgTag(sp,'pocket-img')}</div>` : ''}
+      ${scan ? `<img class="pocket-scan" src="${esc(scan)}" alt="${esc(slot.display)}" loading="lazy"><span style="position:absolute;left:0;right:0;bottom:0;z-index:2;background:rgba(0,0,0,.7);color:#fff;pointer-events:none;">${finishTag(pickedCard)}</span>` : owned && sp ? `<div class="pocket-art">${speciesImgTag(sp,'pocket-img')}</div>` : ''}
       <button class="shop-btn" data-shop="${esc(slot.display)}" title="Find cards to buy" aria-label="Find cards to buy for ${esc(slot.display)}">🔍</button>
       <div class="pocket-overlay">
         <div class="top">
@@ -7061,7 +7063,7 @@ function sortTile(c, title, empty){
     ${!c ? `<div class="panel" style="aspect-ratio:5/7;display:flex;align-items:center;justify-content:center;padding:8px;">${empty}</div>`
       : `${thumbHTML(c,'100%')}
       <div>${esc(c.species||c.productName)}</div>
-      <div class="set">${esc(c.set)} · #${esc(c.cardNumber)}${c.variance ? ' · '+esc(c.variance) : ''}</div>`}
+      <div class="set">${esc(c.set)} · #${esc(c.cardNumber)}</div>`}
   </div>`;
 }
 function renderSort(){
@@ -11520,7 +11522,7 @@ function book(n,p){
    if(c.id in saved()&&(tags()[n]||[]).includes(c.id)){if(c.real){closeModal();return fxCardModal(c.real)}return picker(n)}
    closeModal();fxCardModal(c.id)},g);
   b.className='';const im=c.img||(c.want?'':fxInfo(c).img);
-  if(im){const m=mk('img');m.src=im;m.alt=c.species||c.productName;m.loading='lazy';if(c.want)m.style.opacity='.45';b.append(m)}else b.textContent=(c.want?'Want: ':'')+(c.species||c.productName);
+  if(im){const m=mk('img');m.src=im;m.alt=c.species||c.productName;m.loading='lazy';if(c.want)m.style.opacity='.45';b.append(m);if(!c.want)b.insertAdjacentHTML('beforeend',finishTag(c))}else b.textContent=(c.want?'Want: ':'')+(c.species||c.productName);
   if(c.want){b.title='On your want list';b.style.outline='2px dashed currentColor'}
   if(moving===c.id)b.style.outline='3px solid var(--accent,#e3350d)'}
  box.append(g);if(!list.length)box.append(mk('p','','Nothing here yet. Open a card and tap "'+n+'", or add from your want list.'));
@@ -11548,12 +11550,12 @@ function home(){
  if(k&&!document.querySelector('.kdhome')){const h=mk('div'),g=mk('div','kdhome'),s=mk('div','kdstrip');h.append(g,mk('b','','Recently added'),s);
   btn('Binders',()=>go('binders'),g);btn('Search',()=>{go('collection');setTimeout(()=>document.querySelector('input[type=search]')?.focus(),200)},g);btn('Wishlist',()=>go('wants'),g);btn('Add cards',()=>go('import'),g);btn('Themed binders',themes,g);
   btn(get('kd.big')?'Normal text':'Larger text',e=>{set('kd.big',get('kd.big')?'':'1');size();e.target.textContent=get('kd.big')?'Normal text':'Larger text'},g);
-  own().filter(c=>fxInfo(c).img&&c.dateAdded).sort((a,b)=>new Date(b.dateAdded)-new Date(a.dateAdded)).slice(0,12).forEach(c=>{const b=btn('',()=>fxCardModal(c.id),s);b.className='';const m=mk('img');m.src=fxInfo(c).img;m.alt=c.species||c.productName;b.append(m)});
+  own().filter(c=>fxInfo(c).img&&c.dateAdded).sort((a,b)=>new Date(b.dateAdded)-new Date(a.dateAdded)).slice(0,12).forEach(c=>{const b=btn('',()=>fxCardModal(c.id),s);b.className='';const m=mk('img');m.src=fxInfo(c).img;m.alt=c.species||c.productName;b.append(m);b.insertAdjacentHTML('beforeend',finishTag(c))});
   k.parentNode.prepend(h)}
  const list=document.querySelector('.cardrow[data-card]')?.closest('.cardlist');
  if(list&&!document.querySelector('.kdview')){const root=list.parentNode,on=()=>!!get('kd.grid');const b=mk('button','btn kdview');const paint=()=>{b.textContent=on()?'List view':'Picture grid';root.classList.toggle('kdgrid',on())};
   b.onclick=()=>{set('kd.grid',on()?'':'1');paint()};list.before(b);paint();
-  list.querySelectorAll('.cardrow[data-card]').forEach(r=>{if(r.querySelector('img'))return;const c=STATE.collection.find(x=>String(x.id)===r.dataset.card),im=c&&fxInfo(c).img;if(im){const m=mk('img');m.src=im;m.loading='lazy';m.alt='';m.style.width='72px';r.prepend(m)}})}
+  list.querySelectorAll('.cardrow[data-card]').forEach(r=>{if(r.querySelector('img'))return;const c=STATE.collection.find(x=>String(x.id)===r.dataset.card),im=c&&fxInfo(c).img;if(im){const m=mk('img');m.src=im;m.loading='lazy';m.alt='';m.style.width='72px';r.prepend(m);m.insertAdjacentHTML('afterend',finishTag(c))}})}
 }
 let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(home,100)}).observe(document.body,{childList:true,subtree:true});size();home();
 })();
@@ -11589,7 +11591,7 @@ function open(b,p){
  const have=b.items.filter(i=>match(i).hits.length).length,box=modal(esc(b.name)),g=mk('div','kd33');
  box.append(mk('p','','Have '+have+', need '+(b.items.length-have)+'. Page '+(p+1)+' of '+pages+'.'),g);
  b.items.slice(p*9,p*9+9).forEach((line,i)=>{const h=match(line).hits[0],x=btn('',()=>item(b,p*9+i),g);x.className='';x.style.margin=0;
-  const src=h&&fxInfo(h).img;if(src){const im=mk('img');im.src=src;im.alt=line;x.append(im,mk('span','','✓'));x.style.boxShadow='0 3px 10px #0007'}else x.textContent=(h?'✓ ':'Need: ')+line});
+  const src=h&&fxInfo(h).img;if(src){const im=mk('img');im.src=src;im.alt=line;x.append(im,mk('span','','✓'));x.insertAdjacentHTML('beforeend',finishTag(h));x.style.boxShadow='0 3px 10px #0007'}else x.textContent=(h?'✓ ':'Need: ')+line});
  if(p>0)btn('Previous',()=>open(b,p-1),box);if(p<pages-1)btn('Next',()=>open(b,p+1),box);
  btn('All binders',all,box);btn('Delete binder',()=>confirmAction('Delete the binder “'+esc(b.name)+'”? Your cards stay.',()=>{STATE.settings.lists=lists().filter(x=>x.id!==b.id);save()},'Binder deleted.'),box);
 }
@@ -11749,7 +11751,7 @@ let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(bar,120)}).observe(
 <style>
 .kdhome{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:10px}.kdhome .btn{padding:16px;justify-content:center}
 .kdstrip{display:flex;gap:8px;overflow-x:auto;margin:10px 0 14px}.kdstrip button,.kd33 button{border:0;background:none;padding:0;cursor:pointer;flex:none}
-.kdstrip img{width:72px}.kd33{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}.kd33>*{aspect-ratio:5/7;border:1px dashed var(--line);border-radius:6px;font-size:11px;color:inherit}.kd33 img{width:100%;height:100%;object-fit:contain}
+.kdstrip img{width:72px}.kd33{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}.kd33>*{aspect-ratio:5/7;border:1px dashed var(--line);border-radius:6px;font-size:11px;color:inherit}.kd33 img{width:100%;height:100%;min-height:0;flex:1;object-fit:contain}.kd33 button{display:flex;flex-direction:column}
 .kdgrid .cardlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.kdgrid .cardrow{flex-direction:column;align-items:center;text-align:center}
 </style>
 </body>
