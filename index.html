@@ -3203,7 +3203,9 @@ document.addEventListener('click', (e) => {
   if(reconcilePickBtn){
     const species = reconcilePickBtn.dataset.species;
     const cardId = reconcilePickBtn.dataset.card;
+    const prev = STATE.picks[species];
     STATE.picks[species] = cardId;
+    if(prev !== cardId) askPlaceOld(prev);
     persist('picks');
     toast(`Binder pick set for ${species}.`);
     render();
@@ -3589,12 +3591,23 @@ function thumbLoad(){
 }
 var thumbTimer;
 new MutationObserver(() => { clearTimeout(thumbTimer); thumbTimer = setTimeout(thumbLoad, 400); }).observe(document.documentElement, {childList:true, subtree:true});
-function openWhereModal(id){
+function likelyKeys(c){
+  const out = new Set(spotMatches(c).map(m => m.key)), sp = c.species;
+  if(!sp) return out;
+  (STATE.binders||[]).forEach(b => { if(b.items.some(i => i.species === sp) || b.name.toLowerCase().includes(sp.toLowerCase())) out.add('b:' + b.id); });
+  sortThemes().forEach(t => { const ids = (STATE.settings.tags||{})[t] || []; if(t.toLowerCase().includes(sp.toLowerCase()) || STATE.collection.some(x => x.species === sp && ids.includes(x.id))) out.add('t:' + t); });
+  return out;
+}
+function askPlaceOld(id){
+  setTimeout(() => { if(id && STATE.collection.some(x => x.id === id)) openWhereModal(id, true); }, 0);
+}
+function openWhereModal(id, old){
   const c = STATE.collection.find(x => x.id === id);
   if(!c) return;
-  const b = (key, label) => `<button class="btn" data-sort="to" data-to="${esc(key)}" data-card="${esc(id)}">${esc(label)}</button>`;
-  openModal('Where does this card go?', `<div style="text-align:center;margin-bottom:10px;">${thumbHTML(c,'110px')}</div>
-    <div style="display:flex;flex-wrap:wrap;gap:8px;">${c.species ? b('main','Main binder') : ''}${b('extras','Extras')}
+  const hot = likelyKeys(c);
+  const b = (key, label) => `<button class="btn ${hot.has(key) ? 'accent' : ''}" data-sort="to" data-to="${esc(key)}" data-card="${esc(id)}">${hot.has(key) ? '★ ' : ''}${esc(label)}</button>`;
+  openModal(old ? 'Where should the old card go?' : 'Where does this card go?', `<div style="text-align:center;margin-bottom:10px;">${thumbHTML(c,'110px')}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;">${c.species && !old ? b('main','Main binder') : ''}${b('extras','Extras')}
     ${sortThemes().map(t => b('t:'+t, t)).join('')}${(STATE.binders||[]).map(x => b('b:'+x.id, x.name)).join('')}</div>`,
     `<button class="btn ghost" data-action="close-modal">Close</button>`);
 }
@@ -3706,7 +3719,7 @@ function addToManyModal(names){
   if(!names.length) return toast('Choose some Pokémon first.');
   kdPending = names;
   openModal(`Add ${names.length === 1 ? esc(names[0]) : names.length + ' Pokémon'} to…`,
-    `${(STATE.binders||[]).map(b => `<label class="tx-check"><input type="checkbox" data-many="${esc(b.id)}"> ${esc(b.name)}</label>`).join('')}
+    `${(STATE.binders||[]).map(b => { const hot = names.some(n => b.items.some(i => i.species === n) || b.name.toLowerCase().includes(n.toLowerCase())); return `<label class="tx-check" ${hot ? 'style="background:rgba(232,180,60,.3);border-radius:6px;padding:4px;"' : ''}><input type="checkbox" data-many="${esc(b.id)}"> ${hot ? '★ ' : ''}${esc(b.name)}</label>`; }).join('')}
     ${(STATE.binders||[]).some(b => b.name === COLLECT_ALL) ? '' : `<label class="tx-check"><input type="checkbox" data-many="all-new"> ${COLLECT_ALL}</label>`}
     <div class="field" style="margin-top:10px;"><label>Or start a new binder</label><input type="text" id="manyName" maxlength="40" placeholder="Binder name"></div>`,
     `<button class="btn ghost" data-action="close-modal">Cancel</button><button class="btn accent" data-sort="manysave">Add</button>`);
@@ -4368,6 +4381,7 @@ function toggleBinderPick(cardId, speciesName){
   } else {
     const prevId = STATE.picks[speciesName];
     STATE.picks[speciesName] = cardId;
+    askPlaceOld(prevId);
     toast(prevId ? 'Binder pick replaced.' : 'Binder pick set.');
   }
   persist('picks');
@@ -6612,8 +6626,10 @@ function binderDecideKeep(species){
 }
 function binderDecidePick(species, cardId){
   if(!STATE.collection.some(c => c.id === cardId && c.species === species)) return;
+  const prev = STATE.picks[species];
   STATE.picks[species] = cardId;
   persist('picks');
+  if(prev !== cardId) askPlaceOld(prev);
 }
 function toggleBinderHighlight(id){
   const st = binderHlState();
@@ -7487,7 +7503,8 @@ function renderSort(){
   const current = pickId && pickId !== c.id ? STATE.collection.find(x => x.id === pickId) : null;
   const sug = sortSuggestions(c);
   const az = STATE.settings.sortOrder === 'az';
-  const b = (key, label, cls) => `<button class="btn ${cls||''}" data-sort="to" data-to="${esc(key)}" data-card="${esc(c.id)}">${esc(label)}</button>`;
+  const b = (key, label, cls) => `<button class="btn ${cls||''}" data-sort="to" data-to="${esc(key)}" data-card="${esc(c.id)}">${hot.has(key) ? '★ ' : ''}${esc(label)}</button>`;
+  const hot = likelyKeys(c);
   const others = [...sortThemes().map(t => ({ key:'t:'+t, name:t })), ...(STATE.binders||[]).map(x => ({ key:'b:'+x.id, name:x.name }))]
     .filter(o => !sug.some(x => x.key === o.key));
   const arts = c.species ? new Set(cardsForSpecies(c.species).map(x => x.set+'|'+x.cardNumber)).size : 0;
@@ -7502,11 +7519,11 @@ function renderSort(){
       <div>${s.rule ? 'Matches this binder’s rule.' : s.n ? `You’re collecting ${esc(c.species)} art here (${s.n} already).` : `This binder is named for ${esc(c.species)}.`}</div>
       <div style="${row}">${b(s.key, 'Add to ' + s.name, 'accent')}</div></div>`).join('')}
     <div style="${row}">
-      ${c.species ? b('main', current ? 'Main binder (swap, old one goes to Extras)' : 'Main binder', 'primary') : ''}
+      ${c.species ? b('main', current ? 'Main binder (swap, then place the old one)' : 'Main binder', 'primary') : ''}
       ${b('extras','Extras')}
     </div>
     <div class="section-title">Themed binders</div>
-    <div style="${row}">${others.map(o => b(o.key, o.name)).join('')}
+    <div style="${row}">${others.sort((x,y) => hot.has(y.key) - hot.has(x.key)).map(o => b(o.key, o.name, hot.has(o.key) ? 'accent' : '')).join('')}
       ${c.species && arts >= 3 && !sug.length ? b('new', `Start a ${c.species} binder (${arts} arts owned)`) : ''}</div>
     <div style="${row}">
       <button class="btn ghost" data-sort="step" data-to="-1" ${sortAt?'':'disabled'}>Back</button>
@@ -7518,6 +7535,7 @@ function sortSave(id, to){
   const c = STATE.collection.find(x => x.id === id);
   if(!c) return;
   const undo = captureUndo();
+  const oldId = to === 'main' && STATE.picks[c.species] !== id ? STATE.picks[c.species] : null;
   const placed = STATE.settings.sortPlaced = sortPlaced();
   let where = 'Extras';
   const was = String(placed[id] || '');
@@ -7551,6 +7569,8 @@ function sortSave(id, to){
   persist('picks'); persist('settings');
   render();
   offerUndo('Saved to ' + where + '.', undo);
+  closeModal();
+  askPlaceOld(oldId);
 }
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-sort]');
