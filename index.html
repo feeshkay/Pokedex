@@ -7412,9 +7412,12 @@ function spotPlan(){
     const now = spotsNow(c), have = new Set(now.map(x => x.key)), match = spotMatches(c);
     let free = c.quantity - now.length;
     const add = match.filter(m => !have.has(m.key)).slice(0, Math.max(0, free));
-    // a number match wins over the main binder when there is only one copy
+    // number binders pull matching cards in from anywhere, including the main binder
     const top = match[0], rule = top && (cbGet(top.key.slice(2))||{}).rule;
-    if(!add.length && free <= 0 && rule && rule.type === 'number' && !have.has(top.key) && now.length === 1 && now[0].key === 'main') return plan.push({ c, add:[top], move:true });
+    if(!add.length && free <= 0 && rule && rule.type === 'number' && !have.has(top.key)){
+      const from = now.find(x => x.key !== 'main' && ((cbGet(x.key.slice(2))||{}).rule||{}).type !== 'number') || now.find(x => x.key === 'main');
+      if(from) return plan.push({ c, add:[top], move:true, from });
+    }
     if(!now.length && !match.length){
       const main = c.species && !STATE.picks[c.species] && !taken.has(c.species);
       if(main){ taken.add(c.species); add.push({ key:'main', name:'Main binder' }); }
@@ -7424,17 +7427,30 @@ function spotPlan(){
   });
   return plan;
 }
-function openSpots(){
-  const plan = spotPlan();
-  if(!plan.length) return openModal('Card spots', '<p>Every card has a spot.</p>', '');
-  openModal('Suggested spots', `<p>Uncheck any you want to decide later.</p>${plan.map((p,i) => `<label class="tx-check" style="display:flex;gap:8px;align-items:center;margin:8px 0;"><input type="checkbox" data-spot="${i}" checked><span style="width:52px;flex:none;">${thumbHTML(p.c,'100%')}</span><span><b>${esc(p.c.species||p.c.productName)}</b> #${esc(p.c.cardNumber)}<br>${p.move ? 'Move from main binder to ' : ''}${p.add.map(a => esc(a.name)).join(' + ')}</span></label>`).join('')}`,
+var spotsOnly = '';
+function spotList(){
+  const all = spotPlan();
+  if(spotsOnly) return all.map(p => ({ ...p, add:p.add.filter(a => a.key === spotsOnly) })).filter(p => p.add.length);
+  const ruled = p => p.add.some(a => (cbGet(a.key.slice(2))||{}).rule) ? 0 : 1;
+  return all.sort((a,b) => ruled(a) - ruled(b));
+}
+function openSpots(only){
+  spotsOnly = only || '';
+  const plan = spotList();
+  if(!plan.length) return openModal('Card spots', spotsOnly ? '<p>No unplaced cards match this binder.</p>' : '<p>Every card has a spot.</p>', '');
+  openModal('Suggested spots', `<p>Uncheck any you want to decide later.</p>${plan.map((p,i) => `<label class="tx-check" style="display:flex;gap:8px;align-items:center;margin:8px 0;"><input type="checkbox" data-spot="${i}" checked><span style="width:52px;flex:none;">${thumbHTML(p.c,'100%')}</span><span><b>${esc(p.c.species||p.c.productName)}</b> #${esc(p.c.cardNumber)}<br>${p.move ? 'Now in ' + esc(p.from.name) + '. Move to ' : ''}${p.add.map(a => esc(a.name)).join(' + ')}</span></label>`).join('')}`,
     '<button class="btn accent" data-sort="spotsgo">Place checked cards</button>');
 }
 function applySpots(){
-  const plan = spotPlan(), on = [...document.querySelectorAll('[data-spot]:checked')].map(e => plan[+e.dataset.spot]).filter(Boolean);
+  const plan = spotList(), on = [...document.querySelectorAll('[data-spot]:checked')].map(e => plan[+e.dataset.spot]).filter(Boolean);
   const snap = captureUndo(), placed = STATE.settings.sortPlaced = sortPlaced(), tags = STATE.settings.tags || (STATE.settings.tags = {});
-  on.forEach(({c, add, move}) => {
-    if(move) delete STATE.picks[c.species];
+  replaceQueue = [];
+  on.forEach(({c, add, move, from}) => {
+    if(move){
+      if(from.key === 'main'){ delete STATE.picks[c.species]; replaceQueue.push({ species:c.species, gone:c.id }); }
+      else if(from.key.startsWith('t:')){ const t = tags[from.key.slice(2)] || []; if(t.includes(c.id)) t.splice(t.indexOf(c.id), 1); }
+      else { const o = cbGet(from.key.slice(2)); if(o){ if(o.rule) o.items = o.items.filter(i => i.cardId !== c.id); else o.items.forEach(i => { if(i.cardId === c.id) i.cardId = null; }); } }
+    }
     add.forEach(a => {
       if(a.key === 'main'){ STATE.picks[c.species] = c.id; return; }
       placed[c.id] = a.key;
@@ -7446,7 +7462,23 @@ function applySpots(){
     });
   });
   persist('settings'); persist('picks'); cbSave(); closeModal(); render(); offerUndo('Placed ' + on.length + ' cards.', snap);
+  askReplacement();
 }
+var replaceQueue = [];
+function askReplacement(){
+  const q = replaceQueue.shift();
+  if(!q) return;
+  const cards = STATE.collection.filter(x => x.species === q.species && x.id !== q.gone && x.quantity > 0);
+  if(!cards.length) return askReplacement();
+  openModal('New main binder card for ' + esc(q.species), `<p>Tap the one to use.</p><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;">${cards.map(x => `<button data-repl="${esc(x.id)}" data-species="${esc(q.species)}" style="border:0;background:none;padding:0;width:100px;color:inherit;cursor:pointer;">${thumbHTML(x,'100px')}<span style="display:block;font-size:11px;">${esc(x.set)} #${esc(x.cardNumber)}<br>${esc(spotsNow(x).map(n => n.name).join(', ') || 'Not in a binder')}</span></button>`).join('')}</div>`,
+    '<button class="btn ghost" data-repl="">Leave it empty for now</button>');
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-repl]');
+  if(!el) return;
+  if(el.dataset.repl){ STATE.picks[el.dataset.species] = el.dataset.repl; persist('picks'); }
+  closeModal(); render(); askReplacement();
+});
 function openSmart(){
   openModal('New smart binder', `<p>Cards that match are suggested for this binder. Use an existing binder’s name to give it a rule.</p>
     <div class="field"><label>Name</label><input id="smName"></div>
@@ -7461,7 +7493,7 @@ function saveSmart(){
   let b = list.find(x => x.name.toLowerCase() === name.toLowerCase());
   if(!b) list.push(b = { id:'sm' + Date.now().toString(36), name, cols:3, rows:3, items:[] });
   b.rule = { type:$('#smType').value, value };
-  cbSave(); render(); openSpots();
+  cbSave(); render(); openSpots('b:' + b.id);
 }
 function sortBanner(){
   const n = sortCards().length;
@@ -7584,7 +7616,7 @@ document.addEventListener('click', e => {
   if(act === 'manysave') return addToManySave();
   if(act === 'pickmany') return pickForBinders();
   if(act === 'collectall') return openCollectAll();
-  const extra = { spots:openSpots, spotsgo:applySpots, smart:openSmart, smartsave:saveSmart, trade:openTrade, extras:addExtras, sortmenu:openSort, dosort:doSort, templates:openTemplates, template:makeTemplate, fill:openFill, savefill:saveFill, request:openRequest, reqcopy:copyRequest }[act];
+  const extra = { spots:() => openSpots(), spotsgo:applySpots, smart:openSmart, smartsave:saveSmart, trade:openTrade, extras:addExtras, sortmenu:openSort, dosort:doSort, templates:openTemplates, template:makeTemplate, fill:openFill, savefill:saveFill, request:openRequest, reqcopy:copyRequest }[act];
   if(extra) return extra(to);
   if(act === 'emptyfill'){ delete (STATE.settings.blankFill||{})[to]; persist('settings'); closeModal(); return render(); }
   if(act === 'tour') return tour(Number(to));
