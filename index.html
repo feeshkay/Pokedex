@@ -4225,7 +4225,7 @@ function renderCollection(){
 
     ${rows.length===0 ? `<div class="emptystate card">${ICONS.empty}<h3>No matching cards</h3><p>${STATE.collection.length===0 ? 'Import your Collectr export to add cards.' : 'Try adjusting your filters.'}</p></div>` : `
     <div class="cardlist">
-      ${(() => { const dupMap = finishDuplicateGroups(); const pairSet = foilRegularCardIds(); return rows.map(c => renderCardRow(c, dupMap, pairSet)).join(''); })()}
+      ${(() => { const dupMap = finishDuplicateGroups(); const pairSet = foilRegularCardIds(); return rows.slice(0, window.kdShown||60).map(c => renderCardRow(c, dupMap, pairSet)).join('') + (rows.length > (window.kdShown||60) ? `<button class="btn" onclick="window.kdShown=(window.kdShown||60)+60;render()">Show more (${rows.length-(window.kdShown||60)} left)</button>` : ''); })()}
     </div>`}
   `;
 }
@@ -7550,7 +7550,7 @@ function renderSort(){
     .filter(o => !sug.some(x => x.key === o.key));
   const arts = c.species ? new Set(cardsForSpecies(c.species).map(x => x.set+'|'+x.cardNumber)).size : 0;
   const row = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;';
-  return `<div class="pagehead"><div><h1>Sort new cards</h1><div class="sub">${sortAt+1} of ${cards.length} left to sort</div></div></div>
+  return `<div class="pagehead"><div><h1>Sort new cards</h1><div class="sub">Card ${sortAt+1} of ${cards.length}</div></div></div>
     <div style="${row}margin-bottom:12px;">
       <button class="btn sm ${az?'accent':''}" data-sort="order" data-to="az">A–Z by Pokémon</button>
       <button class="btn sm ${az?'':'accent'}" data-sort="order" data-to="in">Order added</button>
@@ -12163,6 +12163,118 @@ function bar(){
 let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(bar,120)}).observe(document.body,{childList:true,subtree:true});bar();
 })()}catch(e){console.error(e)}
 
+
+;try{
+(function(){
+const Q=s=>document.querySelector(s), S=()=>STATE.settings;
+const btn=(k,t,c,v)=>`<button class="btn ${c||''}" data-kd="${k}" data-v="${esc(v||'')}">${t}</button>`;
+const nm=k=>k==='main'?'Main binder':k==='extras'?'Extras':k.startsWith('t:')?k.slice(2):(cbGet(k.slice(2))||{}).name;
+const twin=(a,b)=>a.id!==b.id&&a.set===b.set&&a.cardNumber===b.cardNumber&&a.variance===b.variance;
+function place(c,to){
+  const placed=S().sortPlaced=sortPlaced(); let old=null;
+  if(to==='main'){ const o=STATE.picks[c.species]; if(o&&o!==c.id){old=o;(S().swapped=S().swapped||{})[c.id]=1;} STATE.picks[c.species]=c.id; delete placed[c.id]; }
+  else { placed[c.id]=to; if(STATE.picks[c.species]===c.id) delete STATE.picks[c.species];
+    if(to.startsWith('t:')){ const all=S().tags=S().tags||{}, a=all[to.slice(2)]=all[to.slice(2)]||[]; if(!a.includes(c.id)) a.push(c.id); }
+    else if(to!=='extras'){ const b=cbGet(to.slice(2)); if(!b) return null; const slot=b.items.find(i=>i.species===c.species&&!i.cardId);
+      if(slot) slot.cardId=c.id; else if(!b.items.some(i=>i.cardId===c.id)) b.items.push({id:uid(),kind:'pokemon',species:c.species,cardId:c.id,newPage:false}); } }
+  S().sortQueue=sortQueue().filter(x=>x!==c.id); return old;
+}
+function save(){ cbSave(); persist('picks'); persist('settings'); render(); }
+function easy(){
+  const q=sortCards(), taken=new Set(), out=[];
+  q.forEach(c=>{ if(!c.species) return; const m=spotMatches(c), p=STATE.picks[c.species];
+    if(p===c.id){ if(!m.length) out.push([c,'main']); }
+    else if(m.length===1&&(cbGet(m[0].key.slice(2))||{}).rule) out.push([c,m[0].key]);
+    else if(!m.length&&!p&&!taken.has(c.species)&&q.filter(x=>x.species===c.species).length===1){ taken.add(c.species); out.push([c,'main']); }
+    else if(!m.length&&p&&STATE.collection.some(x=>x.id===p&&twin(c,x))) out.push([c,'extras']); });
+  return out;
+}
+function choices(c){
+  const same=STATE.collection.filter(x=>twin(c,x)).flatMap(x=>spotsNow(x)).filter(s=>s.key!=='main').map(s=>[s.key,'Same as last copy: '+s.name]);
+  const all=[...same,...spotMatches(c).map(m=>[m.key,'★ '+m.name]),['main','Main binder'],['extras','Extras'],
+    ...(STATE.binders||[]).map(b=>['b:'+b.id,b.name]),...sortThemes().map(t=>['t:'+t,t])];
+  const seen=new Set(); return all.filter(a=>!seen.has(a[0])&&seen.add(a[0]));
+}
+const one=renderSort;
+renderSort=function(){
+  const q=sortCards();
+  if(!q.length) return `<div class="emptystate card"><h3>All sorted</h3>${btn('list','Put-away list','accent')} <button class="btn" data-sort="done">Continue</button></div>`;
+  if(S().oneByOne) return btn('mode','Sort by Pokémon','sm')+one();
+  const page=c=>(binderSlotBySpecies.get(c.species)||{}).slot??1e9;
+  const first=q.slice().sort((a,b)=>page(a)-page(b))[0], key=first.species||first.productName;
+  const group=q.filter(c=>(c.species||c.productName)===key), n=new Set(q.map(c=>c.species||c.productName)).size, e=easy().length;
+  const main=STATE.collection.find(c=>c.id===STATE.picks[first.species]);
+  return `<div class="pagehead"><div><h1>Sort new cards</h1><div class="sub">${q.length} cards left · ${n} Pokémon</div></div></div>
+  ${e?`<div class="panel" style="padding:12px;margin-bottom:12px">${e} ${e===1?'has an':'have an'} obvious spot. ${btn('easy','Place them','accent')}</div>`:''}
+  <h3>${esc(key)}</h3><p style="font-size:13px">${esc(first.species?mainSpot(first.species):'')}<br>In main binder: ${main?esc(main.set)+' #'+esc(main.cardNumber):'nothing yet'}. Tap “Main” on one card; the other new ones go to Extras.</p>
+  <div class="kdg">${group.map(c=>`<div>${thumbHTML(c,'100%')}<div>${esc(c.set)} #${esc(c.cardNumber)}</div>${c.species?btn('main',c.id===STATE.picks[c.species]?'✓ Main':'Main','primary sm',c.id):''}
+   <select data-kdsel="${esc(c.id)}"><option value="">Put in…</option>${choices(c).map(([k,t])=>`<option value="${esc(k)}">${esc(t)}</option>`).join('')}</select></div>`).join('')}</div>
+  <p style="margin-top:14px">${btn('rest',main?'Keep binder as is, rest to Extras':'All to Extras','',key)} ${btn('mode','One at a time','ghost')} <button class="btn ghost" data-sort="done">Finish later</button></p>`;
+};
+function putList(){
+  const cards=(S().lastFresh||[]).map(id=>STATE.collection.find(c=>c.id===id)).filter(Boolean), ids=new Set(cards.map(c=>c.id));
+  const owned=new Set(STATE.collection.filter(c=>c.quantity>0).map(c=>c.species));
+  const fresh=new Set(cards.map(c=>c.species).filter(s=>s&&!STATE.collection.some(x=>x.species===s&&!ids.has(x.id))));
+  const fam=new Set([...fresh].map(s=>(speciesByName.get(s)||{}).evoFamily).filter(f=>f&&SPECIES.filter(x=>x.evoFamily===f&&!x.baseSpecies).every(x=>owned.has(x.name))));
+  const wants=wList().filter(w=>cards.some(c=>fxNum(c.cardNumber)===fxNum(w.num)&&fxNorm(c.set).includes(fxNorm(w.set)))).length;
+  const top=cards.slice().sort((a,b)=>b.marketPrice-a.marketPrice)[0];
+  const rows=cards.map(c=>{const s=spotsNow(c), m=s.some(x=>x.key==='main'), slot=binderSlotBySpecies.get(c.species);
+    const where=m?(slot?`Page ${slot.page}, pocket ${slot.pocket}`:'Main binder'):s.length?s.map(x=>x.name).join(' + '):sortQueue().includes(c.id)?'Not sorted yet':'Extras';
+    return {c,where,o:m&&slot?slot.slot:s.length?1e8:2e8,swap:m&&(S().swapped||{})[c.id]};}).sort((a,b)=>a.o-b.o||a.where.localeCompare(b.where));
+  const done=S().ticked||{};
+  openModal('Put-away list', cards.length?`<p><b>${cards.length}</b> cards · <b>${fresh.size}</b> new Pokémon · <b>${fam.size}</b> families completed · <b>${wants}</b> want list finds${top?`<br>Most valuable: ${esc(top.species||top.productName)} (${fmtMoney(top.marketPrice)})`:''}</p>`+
+   rows.map(r=>`<label class="tx-check" style="display:block;margin:8px 0"><input type="checkbox" data-kdtick="${esc(r.c.id)}" ${done[r.c.id]?'checked':''}> <b>${esc(r.where)}</b>: ${esc(r.c.species||r.c.productName)}, ${esc(r.c.set)} #${esc(r.c.cardNumber)}${r.swap?' (swap out the old one)':''}</label>`).join(''):'<p>Add cards first.</p>','');
+}
+document.addEventListener('click',e=>{
+  const el=e.target.closest('[data-kd]'); if(!el) return; const k=el.dataset.kd, v=el.dataset.v;
+  if(k==='list') return putList();
+  if(k==='mode'){ S().oneByOne=!S().oneByOne; persist('settings'); return render(); }
+  if(k==='rule') return openSpots('b:'+v);
+  const snap=captureUndo(); let old=null, msg='Saved.';
+  if(k==='easy'){ const a=easy(); a.forEach(([c,to])=>place(c,to)); msg=a.length+' cards placed.'; }
+  if(k==='main'){ const c=STATE.collection.find(x=>x.id===v); old=place(c,'main'); sortCards().filter(x=>x.species===c.species).forEach(x=>place(x,'extras')); }
+  if(k==='rest') sortCards().filter(c=>(c.species||c.productName)===v).forEach(c=>place(c,STATE.picks[c.species]===c.id?'main':'extras'));
+  save(); offerUndo(msg,snap); if(old) askPlaceOld(old);
+});
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.dataset.kdtick){ (S().ticked=S().ticked||{})[t.dataset.kdtick]=t.checked; persist('settings'); }
+  if(t.dataset.kdsel&&t.value){ const snap=captureUndo(), c=STATE.collection.find(x=>x.id===t.dataset.kdsel), old=place(c,t.value); save(); offerUndo('Saved to '+nm(t.value)+'.',snap); if(old) askPlaceOld(old); }
+});
+const done=finishCommit;
+finishCommit=function(){ const before=new Set(STATE.collection.map(c=>c.id)); done(); S().lastFresh=STATE.collection.filter(c=>!before.has(c.id)).map(c=>c.id); S().ticked={}; S().swapped={}; persist('settings'); };
+const ingest=ingestParsedRows;
+ingestParsedRows=function(...a){ ingest(...a); if(importState.rawRows&&!importState.preview&&(Object.keys(importState.portfolios).length===1||/kyle/i.test(importState.portfolio))) buildAndShowPreview(); };
+TOUR[5][2]='Tour and Request are in the More menu.';
+function tidy(){
+  const page=Q('#main .page'); if(!page) return;
+  const list=Q('.more-menu-list');
+  if(list&&!list.querySelector('.kdh')){ const d=document.createElement('div'); d.className='kdh'; d.innerHTML=Q('#kdHelp').innerHTML; d.onclick=()=>closeModal(); list.append(d); }
+  const home=Q('.kdhome');
+  if(home){ const head=page.querySelector('.pagehead'); if(head&&page.firstElementChild!==head) page.prepend(head);
+    head?.querySelector('[data-nav="import"],.btn')?.style.setProperty('display','none'); const strip=Q('.kdstrip'); if(strip){ strip.hidden=strip.previousElementSibling.hidden=!strip.children.length; }
+    [...home.children].forEach(b=>{ if(b.textContent==='Add cards') b.classList.add('accent'); });
+    const n=sortCards().length;
+    if(n&&head&&!Q('.kdfin')) head.insertAdjacentHTML('afterend',`<button class="btn accent kdfin" data-sort="open" style="margin-bottom:10px">Finish sorting: ${n} left</button>`); }
+  const [r,id]=location.hash.replace('#/','').split('/');
+  if((r==='history'||r==='import')&&(S().lastFresh||[]).length&&!Q('[data-kd="list"]')&&!importState.rawRows) page.insertAdjacentHTML('afterbegin',btn('list','Put-away list','sm'));
+  const b=r==='binders'&&id&&cbGet(id);
+  if(b&&b.rule) [...page.querySelectorAll('div')].filter(d=>d.textContent.trim().startsWith('This binder is empty')&&!d.querySelector('div')).forEach(d=>d.textContent='No cards here yet. Tap “Show matching cards” above.');
+  if(b&&b.rule&&!Q('.kdrule')){ const what={number:'card number',artist:'artist',pokemon:'Pokémon'}[b.rule.type];
+    page.querySelector('.pagehead,h1')?.insertAdjacentHTML('afterend',`<div class="panel kdrule" style="padding:12px;margin:8px 0">Smart binder: collects ${what} <b>${esc(b.rule.value)}</b>. ${btn('rule','Show matching cards','accent sm',b.id)}</div>`); }
+  if(r==='import'&&importState.preview&&!page.dataset.kd){ page.dataset.kd=1;
+    const sum=page.querySelector('.import-summary'); if(sum) sum.style.display='none';
+    const items=importState.preview.items, out=items.filter(i=>i.status==='review'&&i.skipNP).length, ask=items.filter(i=>i.status==='review'&&!i.skipNP&&!i.manualSpecies&&!i.acceptUnlinked).length;
+    page.querySelectorAll('.js-commit-import').forEach(x=>x.textContent='Add cards'); const top=page.querySelector('.js-commit-import'); const line=top.previousElementSibling;
+    line.innerHTML=`<b>${items.filter(i=>i.status==='new').length}</b> new cards${out?` · ${out} don’t look like Pokémon, so they’re left out`:''}${ask?` · <b>${ask}</b> need a name`:''}`;
+    [...page.querySelectorAll(':scope>.section-title')].forEach((t,i,a)=>{ const d=document.createElement('details'), s=document.createElement('summary'); s.className='btn'; s.style.marginBottom='8px';
+      const review=/review/i.test(t.textContent); s.textContent=review?'Check left-out cards':'See every card'; d.open=review&&ask>0; t.before(d); d.append(s);
+      let x=t; while(x&&(x===t||!(x.matches('.section-title')||x.querySelector('.js-commit-import')))){ const nx=x.nextElementSibling; d.append(x); x=nx; } }); }
+}
+let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(tidy,150)}).observe(document.body,{childList:true,subtree:true});
+})();
+
+}catch(e){console.error(e)}
 </script>
 <script>
 /* Loader: opens the browser database, moves any data an older version kept in
@@ -12247,5 +12359,7 @@ let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(bar,120)}).observe(
 .kdstrip img{width:72px}.kd33{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}.kd33>*{aspect-ratio:5/7;border:1px dashed var(--line);border-radius:6px;font-size:11px;color:inherit}.kd33 img{width:100%;height:100%;min-height:0;flex:1;object-fit:contain}.kd33 button{display:flex;flex-direction:column}
 .kdgrid .cardlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.kdgrid .cardrow{flex-direction:column;align-items:center;text-align:center}
 </style>
+<style>.more-menu-list .more-group,.more-menu-list .kdh{grid-column:1/-1}@media(max-width:860px){#kdHelp{display:none!important}}
+.kdg{display:flex;flex-wrap:wrap;gap:12px}.kdg>div{width:calc(50% - 6px);max-width:170px;text-align:center}.kdg select{width:100%;margin-top:6px}</style>
 </body>
 </html>
