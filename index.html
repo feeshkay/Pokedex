@@ -7438,7 +7438,7 @@ function openSpots(only){
   spotsOnly = only || '';
   const plan = spotList();
   if(!plan.length) return openModal('Card spots', spotsOnly ? '<p>No unplaced cards match this binder.</p>' : '<p>Every card has a spot.</p>', '');
-  openModal('Suggested spots', `<p>Uncheck any you want to decide later.</p>${plan.map((p,i) => `<label class="tx-check" style="display:flex;gap:8px;align-items:center;margin:8px 0;"><input type="checkbox" data-spot="${i}" checked><span style="width:52px;flex:none;">${thumbHTML(p.c,'100%')}</span><span><b>${esc(p.c.species||p.c.productName)}</b> #${esc(p.c.cardNumber)}<br>${p.move ? 'Now in ' + esc(p.from.name) + '. Move to ' : ''}${p.add.map(a => esc(a.name)).join(' + ')}</span></label>`).join('')}`,
+  openModal('Suggested spots', `<p>Uncheck any you want to decide later.</p>${plan.map((p,i) => `<label class="tx-check" style="display:flex;gap:8px;align-items:center;margin:8px 0;"><input type="checkbox" data-spot="${i}" checked><span style="width:52px;flex:none;">${thumbHTML(p.c,'100%')}</span><span><b>${esc(p.c.species||p.c.productName)}</b> #${esc(p.c.cardNumber)}<br>${p.move ? 'Now in ' + esc(p.from.name) + '. Move to ' : ''}${p.add.map(a => esc(a.name)).join(' + ')}${p.move && p.from.key === 'main' ? `<br><small>${esc(mainSpot(p.c.species))}</small>` : ''}</span></label>`).join('')}`,
     '<button class="btn accent" data-sort="spotsgo">Place checked cards</button>');
 }
 function applySpots(){
@@ -7464,13 +7464,18 @@ function applySpots(){
   persist('settings'); persist('picks'); cbSave(); closeModal(); render(); offerUndo('Placed ' + on.length + ' cards.', snap);
   askReplacement();
 }
+function mainSpot(species){
+  const slot = binderSlotBySpecies.get(species), sp = speciesByName.get(species);
+  const cat = sp ? [sp.category, sp.subcategory === NO_SUB ? '' : sp.subcategory, ...(sp.deep||[])].filter(Boolean).join(' › ') : '';
+  return [slot ? 'Page ' + slot.page + ', pocket ' + slot.pocket : '', cat].filter(Boolean).join(' · ');
+}
 var replaceQueue = [];
 function askReplacement(){
   const q = replaceQueue.shift();
   if(!q) return;
   const cards = STATE.collection.filter(x => x.species === q.species && x.id !== q.gone && x.quantity > 0);
   if(!cards.length) return askReplacement();
-  openModal('New main binder card for ' + esc(q.species), `<p>Tap the one to use.</p><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;">${cards.map(x => `<button data-repl="${esc(x.id)}" data-species="${esc(q.species)}" style="border:0;background:none;padding:0;width:100px;color:inherit;cursor:pointer;">${thumbHTML(x,'100px')}<span style="display:block;font-size:11px;">${esc(x.set)} #${esc(x.cardNumber)}<br>${esc(spotsNow(x).map(n => n.name).join(', ') || 'Not in a binder')}</span></button>`).join('')}</div>`,
+  openModal('New main binder card for ' + esc(q.species), `<p><b>${esc(mainSpot(q.species))}</b></p><p>Tap the one to use.</p><div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;">${cards.map(x => `<button data-repl="${esc(x.id)}" data-species="${esc(q.species)}" style="border:0;background:none;padding:0;width:100px;color:inherit;cursor:pointer;">${thumbHTML(x,'100px')}<span style="display:block;font-size:11px;">${esc(x.set)} #${esc(x.cardNumber)}<br>${esc(spotsNow(x).map(n => n.name).join(', ') || 'Not in a binder')}</span></button>`).join('')}</div>`,
     '<button class="btn ghost" data-repl="">Leave it empty for now</button>');
 }
 document.addEventListener('click', e => {
