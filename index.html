@@ -2982,7 +2982,7 @@ function render(){
     wants: renderWants,
     binder: renderBinder,
     extras: renderExtras,
-    binders: a => (a && a[0] ? '' : '<button class="btn" data-sort="list" data-to="all" style="margin-bottom:10px;">Share my whole list</button> <button class="btn accent" data-sort="collectall" style="margin-bottom:10px;">Collect them all</button> <button class="btn" data-sort="templates" style="margin-bottom:10px;">Living Dex templates</button> <button class="btn" data-sort="trade" style="margin-bottom:10px;">Trade binder</button>') + renderBindersRoute(a),
+    binders: a => (a && a[0] ? '' : '<button class="btn" data-sort="list" data-to="all" style="margin-bottom:10px;">Share my whole list</button> <button class="btn accent" data-sort="collectall" style="margin-bottom:10px;">Collect them all</button> <button class="btn accent" data-sort="spots" style="margin-bottom:10px;">Suggest spots</button> <button class="btn" data-sort="smart" style="margin-bottom:10px;">Smart binder</button> <button class="btn" data-sort="templates" style="margin-bottom:10px;">Living Dex templates</button> <button class="btn" data-sort="trade" style="margin-bottom:10px;">Trade binder</button>') + renderBindersRoute(a),
     sections: renderSections,
     duplicates: renderDuplicates,
     balance: renderBalance,
@@ -7367,14 +7367,94 @@ function sortCards(){
   else cards.sort((a,b) => String(a.dateAdded||'').localeCompare(String(b.dateAdded||'')));
   return cards;
 }
+const cardNo = v => String(v||'').split('/')[0].trim().replace(/^0+/,'').toLowerCase();
+function ruleHit(r, c){
+  const vals = String(r.value).split(',').map(v => v.trim().toLowerCase()).filter(Boolean);
+  if(r.type === 'number') return vals.some(v => cardNo(v) === cardNo(c.cardNumber));
+  if(r.type === 'artist') return vals.includes(String(fxInfo(c).artist||'').toLowerCase());
+  return vals.includes(String(c.species||'').toLowerCase());
+}
+function spotMatches(c){
+  const rank = { number:0, artist:1, pokemon:2 };
+  const out = (STATE.binders||[]).filter(b => b.rule && ruleHit(b.rule, c)).sort((a,b) => rank[a.rule.type] - rank[b.rule.type]).map(b => ({ key:'b:'+b.id, name:b.name }));
+  if(c.species){
+    (STATE.binders||[]).forEach(b => { if(!b.rule && b.items.some(i => i.species === c.species && (!i.cardId || i.cardId === c.id))) out.push({ key:'b:'+b.id, name:b.name }); });
+    const tg = STATE.settings.tags || {};
+    sortThemes().forEach(t => { if(STATE.collection.some(x => x.species === c.species && (tg[t]||[]).includes(x.id))) out.push({ key:'t:'+t, name:t }); });
+  }
+  return out;
+}
+function spotsNow(c){
+  const out = (STATE.binders||[]).filter(b => b.items.some(i => i.cardId === c.id)).map(b => ({ key:'b:'+b.id, name:b.name }));
+  sortThemes().forEach(t => { if(((STATE.settings.tags||{})[t]||[]).includes(c.id)) out.push({ key:'t:'+t, name:t }); });
+  if(c.species && STATE.picks[c.species] === c.id) out.push({ key:'main', name:'Main binder' });
+  return out;
+}
+function spotPlan(){
+  const taken = new Set(), plan = [];
+  STATE.collection.filter(c => c.quantity > 0).forEach(c => {
+    const now = spotsNow(c), have = new Set(now.map(x => x.key)), match = spotMatches(c);
+    let free = c.quantity - now.length;
+    const add = match.filter(m => !have.has(m.key)).slice(0, Math.max(0, free));
+    // a number match wins over the main binder when there is only one copy
+    const top = match[0], rule = top && (cbGet(top.key.slice(2))||{}).rule;
+    if(!add.length && free <= 0 && rule && rule.type === 'number' && !have.has(top.key) && now.length === 1 && now[0].key === 'main') return plan.push({ c, add:[top], move:true });
+    if(!now.length && !match.length){
+      const main = c.species && !STATE.picks[c.species] && !taken.has(c.species);
+      if(main){ taken.add(c.species); add.push({ key:'main', name:'Main binder' }); }
+      else if(!sortPlaced()[c.id]) add.push({ key:'extras', name:'Extras for now' });
+    }
+    if(add.length) plan.push({ c, add });
+  });
+  return plan;
+}
+function openSpots(){
+  const plan = spotPlan();
+  if(!plan.length) return openModal('Card spots', '<p>Every card has a spot.</p>', '');
+  openModal('Suggested spots', `<p>Uncheck any you want to decide later.</p>${plan.map((p,i) => `<label class="tx-check" style="display:flex;gap:8px;align-items:center;margin:8px 0;"><input type="checkbox" data-spot="${i}" checked><span style="width:52px;flex:none;">${thumbHTML(p.c,'100%')}</span><span><b>${esc(p.c.species||p.c.productName)}</b> #${esc(p.c.cardNumber)}<br>${p.move ? 'Move from main binder to ' : ''}${p.add.map(a => esc(a.name)).join(' + ')}</span></label>`).join('')}`,
+    '<button class="btn accent" data-sort="spotsgo">Place checked cards</button>');
+}
+function applySpots(){
+  const plan = spotPlan(), on = [...document.querySelectorAll('[data-spot]:checked')].map(e => plan[+e.dataset.spot]).filter(Boolean);
+  const snap = captureUndo(), placed = STATE.settings.sortPlaced = sortPlaced(), tags = STATE.settings.tags || (STATE.settings.tags = {});
+  on.forEach(({c, add, move}) => {
+    if(move) delete STATE.picks[c.species];
+    add.forEach(a => {
+      if(a.key === 'main'){ STATE.picks[c.species] = c.id; return; }
+      placed[c.id] = a.key;
+      if(a.key.startsWith('t:')){ const t = a.key.slice(2); (tags[t] || (tags[t] = [])).push(c.id); }
+      else if(a.key.startsWith('b:')){
+        const b = cbGet(a.key.slice(2)), open = b.items.find(i => !b.rule && i.species === c.species && !i.cardId);
+        if(open) open.cardId = c.id; else b.items.push({ id:'sp' + Date.now().toString(36) + b.items.length, kind:'pokemon', species:c.species || c.productName, cardId:c.id });
+      }
+    });
+  });
+  persist('settings'); persist('picks'); cbSave(); closeModal(); render(); offerUndo('Placed ' + on.length + ' cards.', snap);
+}
+function openSmart(){
+  openModal('New smart binder', `<p>Cards that match are suggested for this binder. Use an existing binder’s name to give it a rule.</p>
+    <div class="field"><label>Name</label><input id="smName"></div>
+    <div class="field"><label>Collect by</label><select id="smType"><option value="number">Number in the set</option><option value="artist">Artist</option><option value="pokemon">Pokémon</option></select></div>
+    <div class="field"><label>Which? (separate several with commas)</label><input id="smValue" placeholder="13, or an artist, or Pikachu, Eevee"></div>`,
+    '<button class="btn accent" data-sort="smartsave">Save</button>');
+}
+function saveSmart(){
+  const name = $('#smName').value.trim(), value = $('#smValue').value.trim();
+  if(!name || !value) return toast('Add a name and what to collect.');
+  const list = STATE.binders || (STATE.binders = []);
+  let b = list.find(x => x.name.toLowerCase() === name.toLowerCase());
+  if(!b) list.push(b = { id:'sm' + Date.now().toString(36), name, cols:3, rows:3, items:[] });
+  b.rule = { type:$('#smType').value, value };
+  cbSave(); render(); openSpots();
+}
 function sortBanner(){
   const n = sortCards().length;
-  return n ? `<button class="btn accent" data-sort="open" style="margin-bottom:10px;">Sort new cards (${n})</button>` : '';
+  return n ? `<button class="btn" data-sort="spots" style="margin:0 6px 10px 0;">Suggest spots</button><button class="btn accent" data-sort="open" style="margin-bottom:10px;">Sort new cards (${n})</button>` : '';
 }
 function sortThemes(){ return window.kdThemeNames || []; }
 function sortSuggestions(c){
   const out = [];
-  if(!c.species) return out;
+  if(!c.species) return spotMatches(c).map(m => ({ ...m, rule:true, n:0 }));
   const low = c.species.toLowerCase();
   (STATE.binders||[]).forEach(b => {
     const n = b.items.filter(i => i.species === c.species && i.cardId !== c.id).length;
@@ -7385,7 +7465,9 @@ function sortSuggestions(c){
     const n = STATE.collection.filter(x => x.id !== c.id && x.species === c.species && ids.includes(x.id)).length;
     if(n) out.push({ key:'t:'+t, name:t, n });
   });
-  return out.sort((a,b) => b.n - a.n);
+  out.sort((a,b) => b.n - a.n);
+  const ruled = spotMatches(c).filter(m => (cbGet(m.key.slice(2))||{}).rule);
+  return ruled.map(m => ({ ...m, rule:true, n:0 })).concat(out.filter(o => !ruled.some(m => m.key === o.key)));
 }
 function sortTile(c, title, empty){
   return `<div style="flex:1;min-width:0;text-align:center;">
@@ -7417,7 +7499,7 @@ function renderSort(){
     </div>
     <div style="display:flex;gap:12px;max-width:520px;">${sortTile(c,'New card','')}${sortTile(current,'In main binder now','Nothing in this spot yet')}</div>
     ${sug.map(s => `<div class="panel" style="padding:12px;margin-top:12px;">
-      <div>${s.n ? `You’re collecting ${esc(c.species)} art here (${s.n} already).` : `This binder is named for ${esc(c.species)}.`}</div>
+      <div>${s.rule ? 'Matches this binder’s rule.' : s.n ? `You’re collecting ${esc(c.species)} art here (${s.n} already).` : `This binder is named for ${esc(c.species)}.`}</div>
       <div style="${row}">${b(s.key, 'Add to ' + s.name, 'accent')}</div></div>`).join('')}
     <div style="${row}">
       ${c.species ? b('main', current ? 'Main binder (swap, old one goes to Extras)' : 'Main binder', 'primary') : ''}
@@ -7482,7 +7564,7 @@ document.addEventListener('click', e => {
   if(act === 'manysave') return addToManySave();
   if(act === 'pickmany') return pickForBinders();
   if(act === 'collectall') return openCollectAll();
-  const extra = { trade:openTrade, extras:addExtras, sortmenu:openSort, dosort:doSort, templates:openTemplates, template:makeTemplate, fill:openFill, savefill:saveFill, request:openRequest, reqcopy:copyRequest }[act];
+  const extra = { spots:openSpots, spotsgo:applySpots, smart:openSmart, smartsave:saveSmart, trade:openTrade, extras:addExtras, sortmenu:openSort, dosort:doSort, templates:openTemplates, template:makeTemplate, fill:openFill, savefill:saveFill, request:openRequest, reqcopy:copyRequest }[act];
   if(extra) return extra(to);
   if(act === 'emptyfill'){ delete (STATE.settings.blankFill||{})[to]; persist('settings'); closeModal(); return render(); }
   if(act === 'tour') return tour(Number(to));
