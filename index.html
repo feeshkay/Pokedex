@@ -7735,7 +7735,8 @@ function sortImportItems(items, mode){
     arr.sort((a,b) => {
       const ra = rank(a), rb = rank(b);
       if(ra !== rb) return ra - rb;
-      if(ra === 0) return cardPlacement(a.card).slot.slot - cardPlacement(b.card).slot.slot || tie(a,b);
+      const at = i => (cardPlacement(i.card).slot || {}).slot ?? 1e12;
+        if(ra < 2) return at(a) - at(b) || tie(a,b);
       return tie(a,b);
     });
   } else arr.sort((a,b) => a.batchIndex - b.batchIndex || a.order - b.order); // newest import first
