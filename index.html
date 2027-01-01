@@ -7174,6 +7174,8 @@ function importCutoffPanelHTML(){
     </div>`;
 }
 
+var previewBinderOrder = false;
+document.addEventListener('click', e => { if(e.target.closest('[data-pvorder]')){ previewBinderOrder = !previewBinderOrder; render(); } });
 function renderImport(){
   if(!importState.rawRows){
     return `
@@ -7218,7 +7220,8 @@ function renderImport(){
   const tickedNP = reviewItems.filter(i=>i.skipNP && !i.manualSpecies).length;
   const autoSkipped = items.filter(i=>i.status==='skipped');
   const skipNames = new Map(); autoSkipped.forEach(i => skipNames.set(norm(i.row.productName), i.row.productName));
-  const visibleItems = items.slice(0, 400); // cap render for very large imports
+  const pvAt = it => (binderSlotBySpecies.get(it.species) || {}).slot ?? 1e12;
+  const visibleItems = (previewBinderOrder ? items.slice().sort((a,b) => pvAt(a) - pvAt(b)) : items).slice(0, 400);
 
   return `
     <div class="pagehead"><div><h1>Import preview</h1><div class="sub">${esc(importState.filename)} · portfolio "${esc(importState.portfolio)}"</div></div>
@@ -7273,12 +7276,13 @@ function renderImport(){
     </div>` : ''}
 
     <div class="section-title">All rows in this portfolio ${items.length>400 ? '(first 400 shown)':''}</div>
+    <button class="btn sm ${previewBinderOrder?'accent':''}" data-pvorder style="margin-bottom:8px;">${previewBinderOrder?'Binder order ✓':'Put in binder order'}</button>
     <div class="tablewrap">
       <table class="datatable"><thead><tr><th>Status</th><th>Card</th><th>Set</th><th>Species</th><th>Qty</th><th>Price</th></tr></thead><tbody>
         ${visibleItems.map(it => `
           <tr>
             <td><span class="badge ${it.status}">${statusLabel(it.status)}</span></td>
-            <td>${thumbHTML({...it.row, species:it.species},'44px')} ${esc(it.row.productName)}${binderNowHTML(it.species, it.id)}</td>
+            <td>${thumbHTML({...it.row, species:it.species},'44px')} ${esc(it.row.productName)}${it.species ? `<div style="font-size:12px;font-weight:600;">${esc(mainSpot(it.species))}</div>` : ''}${binderNowHTML(it.species, it.id)}</td>
             <td>${esc(it.row.set)} #${esc(it.row.cardNumber)}</td>
             <td>${esc(it.species || '—')}</td>
             <td>${it.row.quantity}</td>
@@ -7816,6 +7820,7 @@ function renderImportRow(it, showSource, dupMap, pairSet, newSpeciesSet){
         </div>
         <div class="set">${esc(c.set)} · #${esc(c.cardNumber)} · ${esc(c.rarity)}${c.variance?(' · '+esc(c.variance)):''}</div>
         <div class="meta">${esc(c.condition)} · Qty ${c.quantity} · Date Added ${esc(c.dateAdded)}${taxLabel ? ' · '+esc(taxLabel) : ''}${showSource ? ' · from '+esc(it.batch.filename||'import') : ''}</div>
+        ${c.species ? `<div class="meta"><b>${esc(mainSpot(c.species))}</b></div>` : ''}
         ${binderNowHTML(c.species, c.id)}
         <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${cardDestinationHTML(c)}${whereButton(c)}${sp ? (() => { const isPick = STATE.picks[sp.name] === c.id; return `<button class="starbtn ${isPick?'active':''}" data-action="toggle-pick" data-card="${esc(c.id)}" data-species="${esc(sp.name)}" title="${isPick?'This card is the main binder pick. Tap to remove it.':'Use this card in the main binder'}" aria-label="${isPick?'Main binder pick for':'Use in main binder for'} ${esc(sp.name)}" aria-pressed="${isPick?'true':'false'}">${isPick?ICONS.star:ICONS.starOutline}<span>${isPick?'In main binder':'Use in main binder'}</span></button>`; })() : ''}</div>
       </div>
