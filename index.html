@@ -12758,10 +12758,41 @@ function plan(){
   const list=wList().filter(w=>!match(w));
   openModal('Where wishlist cards would go',list.length?'<p>Check each spot, then confirm. When the card arrives in an upload, it goes there.</p>'+list.map(w=>{
     const sp=speciesOf(w.name), m=spotMatches({id:w.id,species:sp,cardNumber:w.num,set:w.set,productName:w.name}).filter(x=>x.key.startsWith('b:'));
-    const opts=[...(sp?[['main',slotText(sp)]]:[]),...(STATE.binders||[]).map(b=>['b:'+b.id,b.name]),['extras','Extras']];
+    const opts=[...(sp?[['main',slotText(sp)]]:[]),...(STATE.binders||[]).map(b=>['b:'+b.id,b.name]),['extras','Extras'],...(String(w.plan||'').startsWith('t:')?[[w.plan,w.plan.slice(2)]]:[])];
     const best=w.plan||(m[0]&&m[0].key)||(sp&&!STATE.picks[sp]?'main':'extras'), now=sp&&pickedCardFor(sp);
     return `<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><input type="checkbox" data-wchk="${esc(w.id)}" checked style="width:22px;height:22px">${w.img?fxImg(w.img,44):''}<div style="flex:1;min-width:0"><b>${esc(w.name)}</b> ${w.plan?'✓ confirmed':''}<br><small>${esc(w.set)} #${esc(w.num)}${now?' · main binder now has '+esc(now.set)+' #'+esc(now.cardNumber):''}</small><br><select data-wsel="${esc(w.id)}" style="max-width:100%">${opts.map(([k,t])=>`<option value="${esc(k)}" ${k===best?'selected':''}>${esc(t)}</option>`).join('')}</select></div></div>`;
   }).join(''):'<p>Nothing on your wishlist is waiting to be found.</p>',list.length?'<button class="btn accent" data-v2="confirm">Confirm ticked spots</button>':'');
+}
+/* smart search: what a binder collects -> cards for the wishlist */
+const findBtn=(k,t)=>`<button class="btn sm" data-v2="find" data-v="${esc(k)}" style="margin-top:6px">${t}</button>`;
+const uniq=a=>[...new Set(a.filter(Boolean))], quote=v=>'"'+String(v).replace(/["\\]/g,'')+'"';
+const either=(f,v)=>'('+v.map(x=>f+':'+quote(x)).join(' OR ')+')';
+let hunt=null;
+function traits(key){
+  if(key==='main') return {field:'name',values:SPECIES.filter(x=>!isOwned(x.name)).map(x=>x.name),label:'Pokémon you still need'};
+  const b=key.startsWith('b:')?cbGet(key.slice(2)):null, cards=b?b.items.map(i=>i.kind==='pokemon'?cbCardOf(i):null).filter(Boolean):((S().tags||{})[key.slice(2)]||[]).map(pick).filter(Boolean);
+  const rule=b&&b.rule;
+  if(rule){ const values=String(rule.value).split(',').map(v=>v.trim()).filter(Boolean), field={number:'number',artist:'artist',pokemon:'name'}[rule.type]; return {field,values,label:{number:'card number ',artist:'artist ',pokemon:''}[rule.type]+values.join(', ')}; }
+  for(const [field,get,word] of [['artist',c=>fxInfo(c).artist,'artist '],['number',c=>cardNo(c.cardNumber),'card number ']]){ const v=cards.map(get); if(v.length>2&&v[0]&&v[0]!=='Unknown'&&v.every(x=>x===v[0])) return {field,values:[v[0]],label:word+v[0]+' (shared by every card here)'}; }
+  const all=uniq(b?b.items.filter(i=>i.kind==='pokemon').map(i=>i.species):cards.map(c=>c.species)), need=all.filter(n=>!isOwned(n));
+  return {field:'name',values:need.length?need:all,label:need.length?'Pokémon in this binder you still need':'more cards of the Pokémon in this binder'};
+}
+async function search(){
+  const h=hunt, box=()=>Q('#v2found'); if(!box()) return;
+  box().innerHTML='<p>Searching…</p>';
+  const step=h.field==='name'?8:h.values.length, part=h.values.slice(h.at,h.at+step);
+  try{
+    const r=await fetchJSONTimeout('https://api.pokemontcg.io/v2/cards?q='+encodeURIComponent(either(h.field,part))+'&pageSize=60&page='+h.page+'&orderBy=-set.releaseDate&select=id,name,number,rarity,artist,set,images,tcgplayer',30000);
+    if(hunt!==h||!box()) return;
+    h.res=(r.data||[]).filter(c=>!match({num:c.number,set:c.set.name})&&!(h.key==='main'&&faChoiceFor(c.rarity||'(no rarity listed)')));
+    const more=h.page*60<(r.totalCount||0), next=h.at+step<h.values.length;
+    box().innerHTML=(h.res.map(c=>`<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px">${c.images&&c.images.small?fxImg(c.images.small,52):''}<div style="flex:1;min-width:0"><b>${esc(c.name)}</b><br><small>${esc(c.set.name)} #${esc(c.number)}${c.rarity?' · '+esc(c.rarity):''}</small></div>${wList().some(w=>w.id===c.id)?'<b>✓ On list</b>':`<button class="btn sm accent" data-v2="want" data-v="${esc(c.id)}">Add</button>`}</div>`).join('')||'<p>No new cards in this batch.</p>')+(more||next?`<button class="btn" data-v2="${more?'page':'batch'}">Show more</button>`:'');
+  }catch(e){ if(box()) box().innerHTML='<p>The card list didn’t answer. Check your connection.</p><button class="btn" data-v2="retry">Try again</button>'; }
+}
+function find(key){
+  const t=traits(key); hunt={...t,key,at:0,page:1,res:[]};
+  openModal('Find cards for the wishlist',t.values.length?`<p>Looking for: <b>${esc(t.label)}</b></p><div id="v2found"></div>`:'<p>Add some Pokémon or cards to this binder first.</p>','');
+  if(t.values.length) search();
 }
 /* binder values */
 const pick=id=>STATE.collection.find(c=>c.id===id);
@@ -12773,6 +12804,11 @@ const binderCards=b=>b.items.filter(i=>i.kind==='pokemon').map(cbCardOf);
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-v2]'); if(!el) return; const k=el.dataset.v2;
   if(k==='plan') plan();
+  if(k==='find') find(el.dataset.v);
+  if(k==='page'){ hunt.page++; search(); }
+  if(k==='batch'){ hunt.at+=8; hunt.page=1; search(); }
+  if(k==='retry') search();
+  if(k==='want'){ const c=hunt.res.find(x=>x.id===el.dataset.v); if(c&&!wList().some(w=>w.id===c.id)){ const w={id:c.id,name:c.name,num:c.number,set:c.set.name,img:c.images&&c.images.small,plan:hunt.key}; wApply(w,c); wList().push(w); persist('settings'); } el.outerHTML='<b>✓ On list</b>'; }
   if(k==='all') openModal('Accomplishments',featHTML(200),'');
   if(k==='confirm'){ let n=0; document.querySelectorAll('[data-wchk]:checked').forEach(x=>{ const id=x.dataset.wchk, w=wList().find(w=>w.id===id), sel=[...document.querySelectorAll('[data-wsel]')].find(s=>s.dataset.wsel===id); if(w&&sel){ w.plan=sel.value; delete w.placed; n++; } }); persist('settings'); closeModal(); toast('Confirmed '+n+' spots.'); }
 });
@@ -12783,12 +12819,12 @@ const r0=render; render=function(...a){
   let h='';
   if(r==='dashboard') h=panel('Recent accomplishments',featHTML(5)+'<button class="btn sm" data-v2="all" style="margin-top:8px">See all</button>');
   if(r==='wants') h='<button class="btn accent" data-v2="plan" style="margin-bottom:10px">Plan where they’ll go</button>';
-  if(r==='binder') h=panel('Main binder value',value(mainCards()));
+  if(r==='binder') h=panel('Main binder value',value(mainCards())+'<br>'+findBtn('main','Find cards for the wishlist'));
   if(r==='extras') h=panel('Extras value',value(extraCards()));
   if(r==='binders'){ const b=id&&cbGet(id);
-    if(b) h=panel('Binder value',value(binderCards(b)));
+    if(b) h=panel('Binder value',value(binderCards(b))+'<br>'+findBtn('b:'+b.id,'Find cards for the wishlist'));
     else if(!id){ const tg=S().tags||{};
-      h=panel('Binder values',[['Main binder',mainCards()],['Extras',extraCards()],...(STATE.binders||[]).map(b=>[b.name,binderCards(b)]),...sortThemes().filter(t=>(tg[t]||[]).length).map(t=>[t,tg[t].map(pick)])].map(([n,c])=>line(esc(n),value(c))).join('')); } }
+      h=panel('Binder values',[['Main binder',mainCards(),'main'],['Extras',extraCards()],...(STATE.binders||[]).map(b=>[b.name,binderCards(b),'b:'+b.id]),...sortThemes().filter(t=>(tg[t]||[]).length).map(t=>[t,tg[t].map(pick),'t:'+t])].map(([n,c,key])=>line(esc(n)+(key?' '+findBtn(key,'Find cards'):''),value(c))).join('')); } }
   if(h) head.insertAdjacentHTML('afterend','<div id="v2box">'+h+'</div>');
   return out; };
 })();}catch(e){console.error(e)}
