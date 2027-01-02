@@ -12534,6 +12534,37 @@ function tidy(){
 }
 let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(tidy,400)}).observe(document.body,{childList:true,subtree:true});
 })();}catch(e){console.error(e)}
+;try{(function(){
+const S=()=>STATE.settings;
+const isMax=c=>/\bv-?max\b|giganta?max|eternamax|\bmega\b|^m /i.test(c.productName||'')||/\bv-?max\b/i.test(c.rarity||'')||/^(Mega |Gigantamax |Eternamax )/.test(c.species||'');
+const base=n=>String(n||'').replace(/^(Mega|Gigantamax|Eternamax) /,'');
+const same=(a,b)=>a&&a.set===b.set&&a.cardNumber===b.cardNumber&&a.variance===b.variance;
+function move(){
+  const b=cbGet('kdmega'); if(!b||!STATE.collection.length) return;
+  const placed=S().sortPlaced=sortPlaced(), byId=new Map(STATE.collection.map(c=>[c.id,c])), first=!S().maxMoved; let n=0;
+  for(const c of STATE.collection){
+    if(!c.species||!c.quantity||!isMax(c)) continue;
+    const pick=STATE.picks[c.species]===c.id;
+    if(b.items.some(i=>i.cardId===c.id)){ if(!pick) continue; }
+    else {
+      if(!pick&&placed[c.id]&&!(first&&placed[c.id]==='extras')) continue;
+      if(spotsNow(c).some(x=>x.key!=='main')) continue;
+      if(!pick&&b.items.some(i=>same(byId.get(i.cardId),c))) continue;
+      const name=base(c.species), slot=b.items.find(i=>!i.cardId&&base(i.species)===name&&(/v-?max|giganta?max/i.test(c.productName||'')?!/^Mega /.test(i.species):!/^Gigantamax /.test(i.species)));
+      if(slot) slot.cardId=c.id;
+      else { let at=b.items.findIndex(i=>base(i.species).localeCompare(name)>0); if(at<0) at=b.items.length;
+        b.items.splice(at,0,{id:uid(),kind:'pokemon',species:c.species,cardId:c.id,newPage:false}); }
+    }
+    placed[c.id]='b:kdmega'; delete (S().ticked||{})[c.id]; S().sortQueue=sortQueue().filter(x=>x!==c.id); n++;
+    if(pick){ delete STATE.picks[c.species];
+      const alt=STATE.collection.find(x=>x.species===c.species&&x.quantity>0&&!isMax(x)&&!faChoiceFor(faRarityOf(x))&&!spotsNow(x).length); if(alt) STATE.picks[c.species]=alt.id; }
+  }
+  if(first){ S().maxMoved=1; persist('settings'); }
+  if(n){ cbSave(); persist('picks'); persist('settings'); setTimeout(render,0); toast(n+(n===1?' card':' cards')+' moved to Mega & Max.'); }
+}
+const put=window.kdPlace; window.kdPlace=(c,to)=>put(c,to==='main'&&isMax(c)?'b:kdmega':to);
+let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(move,500)}).observe(document.body,{childList:true,subtree:true});
+})();}catch(e){console.error(e)}
 
 }catch(e){console.error(e)}
 </script>
