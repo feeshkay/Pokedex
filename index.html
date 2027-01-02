@@ -12171,7 +12171,7 @@ const btn=(k,t,c,v)=>`<button class="btn ${c||''}" data-kd="${k}" data-v="${esc(
 const nm=k=>k==='main'?'Main binder':k==='extras'?'Extras':k.startsWith('t:')?k.slice(2):(cbGet(k.slice(2))||{}).name;
 const twin=(a,b)=>a.id!==b.id&&a.set===b.set&&a.cardNumber===b.cardNumber&&a.variance===b.variance;
 function place(c,to){
-  const placed=S().sortPlaced=sortPlaced(); let old=null;
+  const placed=S().sortPlaced=sortPlaced(); let old=null; delete (S().ticked||{})[c.id]; if(to==='main') delete (S().ticked||{})[STATE.picks[c.species]];
   if(to==='main'){ const o=STATE.picks[c.species]; if(o&&o!==c.id){old=o;(S().swapped=S().swapped||{})[c.id]=1;} STATE.picks[c.species]=c.id; delete placed[c.id]; }
   else { placed[c.id]=to; if(STATE.picks[c.species]===c.id) delete STATE.picks[c.species];
     if(to.startsWith('t:')){ const all=S().tags=S().tags||{}, a=all[to.slice(2)]=all[to.slice(2)]||[]; if(!a.includes(c.id)) a.push(c.id); }
@@ -12242,7 +12242,7 @@ document.addEventListener('change',e=>{
   if(t.dataset.kdsel&&t.value){ const snap=captureUndo(), c=STATE.collection.find(x=>x.id===t.dataset.kdsel), old=place(c,t.value); save(); offerUndo('Saved to '+nm(t.value)+'.',snap); if(old) askPlaceOld(old); }
 });
 const done=finishCommit;
-finishCommit=function(){ const before=new Set(STATE.collection.map(c=>c.id)); done(); S().lastFresh=STATE.collection.filter(c=>!before.has(c.id)).map(c=>c.id); S().ticked={}; S().swapped={}; persist('settings'); };
+finishCommit=function(){ const before=new Set(STATE.collection.map(c=>c.id)); done(); S().lastFresh=STATE.collection.filter(c=>!before.has(c.id)).map(c=>c.id); S().swapped={}; persist('settings'); };
 const ingest=ingestParsedRows;
 ingestParsedRows=function(...a){ ingest(...a); if(importState.rawRows&&!importState.preview&&(Object.keys(importState.portfolios).length===1||/kyle/i.test(importState.portfolio))) buildAndShowPreview(); };
 window.kdChoices=choices; window.kdPlace=place;
@@ -12484,6 +12484,55 @@ function tidy(){
     if(sw.length>1){ const d=document.createElement('details'); d.className='kdmenu kd2'; d.innerHTML='<summary class="btn">More binders</summary><div class="kdm"></div>'; sw[0].before(d); sw.forEach(x=>d.lastChild.append(x)); } }
 }
 let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(tidy,350)}).observe(document.body,{childList:true,subtree:true});
+})();}catch(e){console.error(e)}
+;try{(function(){
+const S=()=>STATE.settings, Q=s=>document.querySelector(s), own=()=>STATE.collection.filter(c=>c.quantity>0), nm=c=>c.species||c.productName;
+let target='', scope='', limit=60;
+const label=k=>k.startsWith('t:')?k.slice(2):(cbGet(k.slice(2))||{}).name||'binder';
+function rows(q){
+  const words=norm(q||''), hit=own().filter(c=>!words||norm(nm(c)+' '+c.set+' '+c.cardNumber).includes(words)).sort((a,b)=>nm(a).localeCompare(nm(b)));
+  return hit.slice(0,50).map(c=>{const at=spotsNow(c); return `<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><div style="width:52px;flex:none">${thumbHTML(c,'100%')}</div><div style="flex:1;min-width:0"><b>${esc(nm(c))}</b><br><small>${esc(c.set)} #${esc(c.cardNumber)} · ${esc(c.variance||'Normal')}${at.length?' · now in '+esc(at.map(x=>x.name).join(', ')):''}</small></div>${at.some(x=>x.key===target)?'<b>✓ Added</b>':`<button class="btn sm" data-w="add" data-v="${esc(c.id)}">Add</button>`}</div>`}).join('')+(hit.length>50?`<p>Showing 50 of ${hit.length}. Type more to narrow it down.</p>`:hit.length?'':'<p>No card of yours matches. Try “Search all cards”.</p>');
+}
+openAddSpecific=function(key){ target=key;
+  openModal(`Add a card to ${esc(label(key))}`,`<input id="kdFind" placeholder="Pokémon, set or card number" autocomplete="off" style="width:100%;margin-bottom:10px"><div id="kdFound">${rows('')}</div>`,'<button class="btn ghost" data-w="online">Search all cards</button>'); };
+function waiting(){
+  const done=S().ticked||{}, fresh=new Set(S().lastFresh||[]);
+  const list=own().filter(c=>c.species&&!done[c.id]&&(scope!=='new'||fresh.has(c.id)));
+  const page=c=>(binderSlotBySpecies.get(c.species)||{}).slot??1e9;
+  list.sort((a,b)=>page(a)-page(b)||a.species.localeCompare(b.species));
+  const m=new Map(); list.forEach(c=>m.set(c.species,[...(m.get(c.species)||[]),c])); return m;
+}
+function where(c){
+  const slot=binderSlotBySpecies.get(c.species), at=spotsNow(c);
+  if(at.length) return at.map(x=>x.key==='main'&&slot?`Page ${slot.page}, pocket ${slot.pocket}`:x.name).join(' + ');
+  return (S().sortPlaced||{})[c.id]==='extras'?'Extras':'Not chosen yet';
+}
+function openWaiting(){
+  const m=waiting(), fresh=(S().lastFresh||[]).length;
+  openModal('Not in final spot',`<p><b>${m.size}</b> Pokémon waiting. A card counts as done once you tap ✓ Filed.</p>${fresh?`<p><button class="btn sm ${scope==='new'?'accent':''}" data-w="new">Latest upload</button> <button class="btn sm ${scope==='new'?'':'accent'}" data-w="all">Everything</button></p>`:''}
+  ${[...m].slice(0,limit).map(([sp,l])=>`<h4 style="margin:12px 0 4px">${esc(sp)}</h4>${l.map(c=>`<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><div style="width:44px;flex:none">${thumbHTML(c,'100%')}</div><div style="flex:1"><b>${esc(where(c))}</b><br><small>${esc(c.set)} #${esc(c.cardNumber)}</small></div>${where(c)==='Not chosen yet'?`<select data-kdsel="${esc(c.id)}" style="max-width:110px"><option value="">Choose…</option>${window.kdChoices(c).map(([k,t])=>`<option value="${esc(k)}">${esc(t)}</option>`).join('')}</select>`:`<button class="btn sm" data-w="file" data-v="${esc(c.id)}">✓ Filed</button>`}</div>`).join('')}`).join('')||'<p>Everything is filed.</p>'}
+  ${m.size>limit?'<p><button class="btn" data-w="more">Show more</button></p>':''}`, m.size?'<button class="btn ghost" data-w="bulk">File all with a spot</button>':'');
+}
+const save=()=>{cbSave();persist('picks');persist('settings');};
+document.addEventListener('click',e=>{
+  const el=e.target.closest('[data-w]'); if(!el) return; const k=el.dataset.w, v=el.dataset.v;
+  if(k==='open'){ scope=(S().lastFresh||[]).length?'new':''; limit=60; openWaiting(); }
+  if(k==='new'||k==='all'){ scope=k==='new'?'new':''; openWaiting(); }
+  if(k==='more'){ limit+=60; openWaiting(); }
+  if(k==='file'){ const snap=captureUndo(); (S().ticked=S().ticked||{})[v]=true; save(); offerUndo('Filed.',snap); openWaiting(); }
+  if(k==='bulk'){ el.dataset.w='bulk2'; el.textContent='Tap again to mark them all filed'; return; }
+  if(k==='bulk2'){ const snap=captureUndo(), t=S().ticked=S().ticked||{}; [...waiting().values()].flat().forEach(c=>{if(where(c)!=='Not chosen yet') t[c.id]=true}); save(); offerUndo('Marked as filed.',snap); openWaiting(); }
+  if(k==='add'){ const snap=captureUndo(), c=STATE.collection.find(x=>x.id===v); window.kdPlace(c,target); save(); offerUndo('Added to '+label(target)+'.',snap); Q('#kdFound').innerHTML=rows(Q('#kdFind').value); render(); }
+  if(k==='online'){ const q=norm(Q('#kdFind').value), s=q&&(SPECIES.find(x=>norm(x.name)===q)||SPECIES.find(x=>norm(x.name).startsWith(q))); if(!s) return toast('Type a Pokémon’s name first.'); kdTarget=target; fxShop(s.name); }
+});
+document.addEventListener('input',e=>{ if(e.target.id==='kdFind') Q('#kdFound').innerHTML=rows(e.target.value); });
+document.addEventListener('change',e=>{ if(e.target.dataset.kdsel&&Q('[data-w="bulk"]')) setTimeout(openWaiting,50); });
+function tidy(){
+  const extra=Q('.kd2h>div'); if(extra&&!extra.querySelector('[data-w]')) extra.insertAdjacentHTML('afterbegin','<button class="btn accent" data-w="open">Not in final spot</button>');
+  const [r]=location.hash.replace('#/','').split('/'), head=Q('#main .pagehead');
+  if((r==='tools'||r==='binders')&&head&&!Q('#main [data-w="open"]')) head.insertAdjacentHTML('afterend','<button class="btn" data-w="open" style="margin-bottom:10px">Not in final spot</button>');
+}
+let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(tidy,400)}).observe(document.body,{childList:true,subtree:true});
 })();}catch(e){console.error(e)}
 
 }catch(e){console.error(e)}
