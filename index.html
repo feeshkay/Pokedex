@@ -9135,7 +9135,8 @@ service cloud.firestore {
   `, `<button class="btn primary" data-action="close-modal">Got it</button>`);
 }
 // Reconnect automatically on load if cloud sync was already turned on.
-if(STATE.settings.cloudSync && STATE.settings.cloudSync.enabled && STATE.settings.cloudSync.config){
+STATE.settings.cloudSync = { enabled:false, syncCode:'', config:null };
+if(false){
   connectCloudSync(JSON.stringify(STATE.settings.cloudSync.config), STATE.settings.cloudSync.syncCode).catch(()=>{});
 }
 
@@ -12718,7 +12719,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{ const id=e.target.dataset.qtick; if(!id) return; if(e.target.checked) ticks()[id]=true; else delete ticks()[id]; persist('settings'); render(); redraw(); });
 document.addEventListener('input',e=>{ if(e.target.id==='qFind') redraw(); });
 const r0=render; render=function(...a){
-  if(STATE.settings&&STATE.collection.length&&!S().confirmReset){ S().tickedBefore=S().ticked||{}; S().ticked={}; S().confirmReset=1; persist('settings'); }
+  let was=false; try{ was=!!localStorage.getItem('kdTickReset'); if(S().confirmReset) localStorage.setItem('kdTickReset','1'); }catch(e){}
+  if(STATE.settings&&STATE.collection.length&&!S().confirmReset&&!was){ try{ localStorage.setItem('kdTickReset','1'); }catch(e){} S().tickedBefore=S().ticked||{}; S().ticked={}; S().confirmReset=1; persist('settings'); }
   const out=r0.apply(this,a), [r,id]=location.hash.replace('#/','').split('/'), head=Q('#main .pagehead');
   if(['binder','extras','binders'].includes(r)&&head&&!Q('#qBar')) head.insertAdjacentHTML('afterend',`<div id="qBar" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px"><button class="btn accent" data-q="search">Search &amp; check off</button>${r==='binders'&&id?`<button class="btn" data-q="gather" data-v="${esc(id)}">Gather my cards</button>`:''}${r==='binders'&&id?`<button class="btn" data-q="lines">New page per evolution line: ${linesOn()?'On':'Off'}</button>`:''}</div>`);
   return out; };
@@ -12827,6 +12829,89 @@ const r0=render; render=function(...a){
       h=panel('Binder values',[['Main binder',mainCards(),'main'],['Extras',extraCards()],...(STATE.binders||[]).map(b=>[b.name,binderCards(b),'b:'+b.id]),...sortThemes().filter(t=>(tg[t]||[]).length).map(t=>[t,tg[t].map(pick),'t:'+t])].map(([n,c,key])=>line(esc(n)+(key?' '+findBtn(key,'Find cards'):''),value(c))).join('')); } }
   if(h) head.insertAdjacentHTML('afterend','<div id="v2box">'+h+'</div>');
   return out; };
+})();}catch(e){console.error(e)}
+
+;try{(function(){
+const Q=s=>document.querySelector(s);
+const css=document.createElement('style'); css.textContent=`
+#kdFloat{position:fixed;right:12px;bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:15;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+#kdFloat .btn{box-shadow:0 3px 12px rgba(0,0,0,.3)}
+#main [data-fx="fetch"]{display:none}
+#main details.kdfold{margin:10px 0}#main details.kdfold>summary{cursor:pointer;font-weight:600;padding:10px 0}
+#main .toolcard-desc,#main .kdclamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#main .kdclamp{cursor:pointer}#main .kdclamp::after{content:''}`;
+document.head.appendChild(css);
+const float=document.createElement('div'); float.id='kdFloat';
+float.innerHTML='<button class="btn" id="kdTop" aria-label="Back to top" hidden>↑ Top</button><button class="btn accent" id="kdPics" data-fx="fetch" hidden>Find pictures</button>';
+document.body.appendChild(float);
+const top=float.querySelector('#kdTop'), pics=float.querySelector('#kdPics');
+top.onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
+addEventListener('scroll',()=>{ top.hidden=scrollY<700; },{passive:true});
+const route=()=>location.hash.replace('#/','').split('/')[0]||'dashboard';
+const fold=(title,nodes,id)=>{ const d=document.createElement('details'); d.className='kdfold'; d.id=id||''; const s=document.createElement('summary'); s.textContent=title; d.append(s,...nodes); return d; };
+function tidy(){
+  const r=route(), page=Q('#main .page')||Q('#main'); if(!page) return;
+  const w=page.querySelector('[data-w="open"]'), bar=Q('#qBar'); if(w&&bar&&w.parentNode!==bar){ w.style.marginBottom='0'; bar.append(w); }
+  pics.hidden=!(['dashboard','collection','binder','extras','binders'].includes(r)&&STATE.collection.length);
+  const box=Q('#v2box');
+  if(box&&!box.dataset.done){ box.dataset.done=1;
+    if(r==='dashboard') page.append(box);
+    else if(['binder','extras','binders'].includes(r)){ const t=box.querySelector('.section-title'), name=t?t.textContent:'Value'; if(t) t.remove(); const d=fold('💲 '+name,[...box.childNodes]); box.append(d); if(r==='binders'&&!location.hash.split('/')[2]) page.append(box); }
+  }
+  if(r==='tools'&&!Q('#kdMore')){ const cards=[...page.querySelectorAll('.toolcard')], pick=keys=>cards.filter(c=>keys.includes(c.dataset.nav));
+    const guides=pick(['types','browse','whyplaced']), old=pick(['newtax','reorg','rowgroups','moveguide']);
+    if(guides.length) page.append(fold('Guides',guides,'kdGuides'));
+    if(old.length) page.append(fold('Layout changes & one-time tools',old,'kdMore')); }
+  if(['settings','fullart','reorg','rowgroups','newtax','timeline','wants','import','sections'].includes(r))
+    page.querySelectorAll('p,.tx-hint').forEach(e=>{ if(!e.dataset.cl&&e.textContent.length>130&&!e.querySelector('button,input,select,a')){ e.dataset.cl=1; e.classList.add('kdclamp'); e.title='Tap to read more'; e.addEventListener('click',()=>e.classList.toggle('kdclamp')); } });
+}
+let t; const later=()=>{ if(!t) t=setTimeout(()=>{ t=0; try{ tidy(); }catch(e){ console.error(e); } },500); };
+new MutationObserver(later).observe(document.body,{childList:true,subtree:true});
+addEventListener('hashchange',later); later();
+})();}catch(e){console.error(e)}
+
+;try{(function(){
+/* Card database: requests written for the old service are answered by TCGdex, in the same shape. */
+const real=window.fetch.bind(window), OLD='https://api.pokemontcg.io/v2/', NEW='https://api.tcgdex.net/v2/en/', cache=new Map();
+const get=p=>{ if(!cache.has(p)){ const q=real(NEW+p).then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }); q.catch(()=>cache.delete(p)); cache.set(p,q); } return cache.get(p); };
+const title=t=>String(t||'').replace(/(^|\s)([a-z])/g,(m,a,b)=>a+b.toUpperCase());
+async function each(list,fn){ const out=[]; for(let i=0;i<list.length;i+=8) out.push(...await Promise.all(list.slice(i,i+8).map(x=>fn(x).catch(()=>null)))); return out.filter(Boolean); }
+function shape(c){
+  const p=c.pricing&&c.pricing.tcgplayer, prices={};
+  if(p) Object.entries(p).forEach(([k,v])=>{ if(v&&typeof v==='object') prices[k.replace(/-(\w)/g,(m,x)=>x.toUpperCase())]={low:v.lowPrice,mid:v.midPrice,high:v.highPrice,market:v.marketPrice}; });
+  return { id:c.id, name:c.name, number:c.localId, rarity:title(c.rarity), artist:c.illustrator, supertype:c.category==='Pokemon'?'Pokémon':c.category, subtypes:[c.stage,c.suffix].filter(Boolean),
+    nationalPokedexNumbers:c.dexId||[], set:{id:c.set&&c.set.id,name:c.set&&c.set.name}, images:c.image?{small:c.image+'/low.webp',large:c.image+'/high.webp'}:{},
+    tcgplayer:{url:'https://www.tcgplayer.com/search/pokemon/product?q='+encodeURIComponent(c.name+' '+(c.set?c.set.name:'')),prices} };
+}
+const full=id=>get('cards/'+encodeURIComponent(id)).then(shape);
+async function one(id){
+  try{ return await full(id); }catch(e){
+    const w=wList().find(w=>w.id===id); if(!w) throw e;  // saved under the old service's numbering
+    const found=(await get('cards?name='+encodeURIComponent(w.name))).filter(c=>fxNum(c.localId)===fxNum(w.num));
+    for(const c of found){ const f=await full(c.id); if(fxNorm(f.set.name)===fxNorm(w.set)) return f; }
+    throw e;
+  }
+}
+async function everyPokemon(){
+  const rarities=await get('rarities');
+  const lists=await each(rarities,r=>get('cards?category=eq:Pokemon&rarity=eq:'+encodeURIComponent(r)).then(l=>l.map(c=>({name:c.name,rarity:title(r)}))));
+  return lists.flat().map(c=>{ const t=' '+norm(c.name)+' '; let best=null; SPECIES.forEach(x=>{ if(t.includes(' '+norm(x.name)+' ')&&(!best||x.name.length>best.name.length)) best=x; }); return {...c,supertype:'Pokémon',subtypes:[],nationalPokedexNumbers:best?[best.dex]:[]}; });
+}
+async function answer(url){
+  const u=new URL(url), path=u.pathname.replace('/v2/',''), q=u.searchParams.get('q')||'', size=+u.searchParams.get('pageSize')||250, page=+u.searchParams.get('page')||1;
+  if(path==='sets') return {data:(await get('sets')).map(x=>({id:x.id,name:x.name}))};
+  if(path==='rarities') return {data:(await get('rarities')).map(title)};
+  if(path.startsWith('cards/')) return {data:await one(decodeURIComponent(path.slice(6)))};
+  const terms=[...q.matchAll(/(set\.id|name|number|artist):(?:"([^"]*)"|([^\s()]+))/g)].map(m=>[m[1],m[2]!==undefined?m[2]:m[3]]);
+  if(!terms.length){ const all=await everyPokemon(); return {data:page===1?all:[],totalCount:all.length}; }
+  const lists=await Promise.all(terms.map(([f,v])=>f==='set.id'?get('sets/'+encodeURIComponent(v)).then(x=>x.cards||[])
+    :get('cards?'+{name:'name=',number:'localId=eq:',artist:'illustrator=eq:'}[f]+encodeURIComponent(v))));
+  const all=[...new Map(lists.flat().map(c=>[c.id,c])).values()];
+  if(terms[0][0]!=='set.id') all.reverse();  // newest first
+  return {data:await each(all.slice((page-1)*size,page*size),c=>full(c.id)),totalCount:all.length};
+}
+window.fetch=(input,init)=>{ const url=typeof input==='string'?input:(input&&input.url)||''; if(!url.startsWith(OLD)) return real(input,init);
+  return answer(url).then(j=>new Response(JSON.stringify(j),{status:200,headers:{'Content-Type':'application/json'}})); };
 })();}catch(e){console.error(e)}
 </script>
 <script>
