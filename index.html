@@ -12571,6 +12571,56 @@ function move(){
 const put=window.kdPlace; window.kdPlace=(c,to)=>put(c,to==='main'&&isMax(c)?'b:kdmega':to);
 let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(move,500)}).observe(document.body,{childList:true,subtree:true});
 })();}catch(e){console.error(e)}
+;try{(function(){
+const S=()=>STATE.settings, Q=s=>document.querySelector(s);
+const list=()=>S().faOnly||SPECIES.map(s=>s.name).filter(n=>/calyrex/i.test(n)&&/(shadow|ice) rider/i.test(n));
+const prev=computeBinderLayout; computeBinderLayout=s=>{ const out=new Set(STATE&&STATE.settings?list():[]); return prev(s.filter(x=>!out.has(x.name))); };
+let laid='';
+function apply(){
+  if(!STATE.collection.length) return;
+  const names=list(), key=names.join('|');
+  let b=(STATE.binders||[]).find(x=>x.id==='kdfa');
+  if(!b){ b={id:'kdfa',name:'Full Art Only',cols:3,rows:3,created:todayISO(),items:[]}; (STATE.binders=STATE.binders||[]).push(b); }
+  let changed=false;
+  [...names].sort().forEach(n=>{ if(!b.items.some(i=>i.species===n)){ b.items.push({id:uid(),kind:'pokemon',species:n,cardId:null,newPage:false}); b.items.sort((x,y)=>x.species.localeCompare(y.species)); changed=true; } });
+  const placed=S().sortPlaced=sortPlaced();
+  names.forEach(n=>{ const cards=STATE.collection.filter(c=>c.species===n&&c.quantity>0&&!/\bv-?max\b/i.test(c.productName||'')); const slot=b.items.find(i=>i.species===n);
+    const c=cards.find(c=>c.id===STATE.picks[n])||cards.find(c=>!placed[c.id]||placed[c.id]==='extras');
+    if(STATE.picks[n]){ delete STATE.picks[n]; changed=true; }
+    if(slot&&!slot.cardId&&c){ slot.cardId=c.id; placed[c.id]='b:kdfa'; delete (S().ticked||{})[c.id]; S().sortQueue=sortQueue().filter(x=>x!==c.id); changed=true; } });
+  if(laid!==key){ laid=key; rebuildBinder(); changed=true; }
+  if(changed){ cbSave(); persist('picks'); persist('settings'); setTimeout(render,0); }
+}
+const put=window.kdPlace; window.kdPlace=(c,to)=>put(c,to==='main'&&list().includes(c.species)?'b:kdfa':to);
+/* check the online card list for Pokémon with no standard-art card */
+const clean=v=>norm(String(v||'').replace(/[-\s](V-UNION|VMAX|VSTAR|V|ex|EX|GX|BREAK|LV\.X)\b|[★◇δ]/g,' ').replace(/\b(forme?|style)\b|[()]/gi,' '));
+const words=v=>clean(v).split(/[^a-z0-9]+/).filter(Boolean).sort().join(' ');
+const vIsFull=()=>S().faV!==false;
+const isFull=c=>faChoiceFor(c.rarity||'(no rarity listed)')||(vIsFull()&&(c.subtypes||[]).some(t=>/^(V|VMAX|VSTAR|V-UNION)$/.test(t)));
+let busy=false;
+async function find(){
+  if(busy) return; busy=true;
+  openModal('Full art only','<div id="kdFa">Checking every card online. This takes a few minutes, so leave this open.</div>','');
+  const box=()=>Q('#kdFa');
+  try{ const seen=new Map(); let page=1,total=1,got=0;
+    while(got<total){ const r=await fetchJSONTimeout('https://api.pokemontcg.io/v2/cards?q=supertype:pokemon&pageSize=250&page='+page++ +'&select=name,rarity,subtypes',30000);
+      const d=r&&r.data; if(!d||!d.length) break; got+=d.length; total=r.totalCount||got;
+      d.forEach(c=>{const k=words(c.name), e=seen.get(k)||{std:false}; if(!isFull(c)) e.std=true; seen.set(k,e);});
+      if(!box()) { busy=false; return; } box().textContent=`Checked ${got} of ${total} cards…`; }
+    if(got<total) throw new Error('short');
+    const found=SPECIES.map(s=>s.name).filter(n=>!/^(Mega|Gigantamax|Eternamax) |\(Eternamax\)/.test(n)&&!list().includes(n)&&seen.get(words(n))&&!seen.get(words(n)).std);
+    box().innerHTML=found.length?`<p>These seem to have only full art cards. Untick any you want to keep in the main binder.</p>${found.map(n=>`<label class="tx-check" style="display:block"><input type="checkbox" checked data-fa="${esc(n)}"> ${esc(n)}</label>`).join('')}<p><button class="btn accent" data-v7="move">Move ticked ones</button></p>`:'<p>No others found.</p>';
+  }catch(e){ if(box()) box().textContent='Couldn’t finish the check. Check your connection and try again.'; }
+  busy=false;
+}
+function open(){ openModal('Full art only',`<p>In that binder now: ${list().map(esc).join(', ')||'none'}.</p><label class="tx-check"><input type="checkbox" id="kdFaV" ${vIsFull()?'checked':''}> Count V and VSTAR cards as full art</label>`,'<button class="btn accent" data-v7="find">Find others</button>'); }
+document.addEventListener('click',e=>{ const el=e.target.closest('[data-v7]'); if(!el) return; const k=el.dataset.v7;
+  if(k==='open') open(); if(k==='find') find();
+  if(k==='move'){ const add=[...document.querySelectorAll('[data-fa]:checked')].map(x=>x.dataset.fa); S().faOnly=[...new Set([...list(),...add])]; persist('settings'); closeModal(); apply(); toast(add.length+' moved to Full Art Only.'); } });
+document.addEventListener('change',e=>{ if(e.target.id==='kdFaV'){ S().faV=e.target.checked; persist('settings'); } });
+let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(()=>{ apply(); const [r]=location.hash.replace('#/','').split('/'), head=Q('#main .pagehead');
+  if((r==='binders'||r==='tools')&&head&&!Q('#main [data-v7]')) head.insertAdjacentHTML('afterend','<button class="btn" data-v7="open" style="margin-bottom:10px">Full art only check</button>'); },600)}).observe(document.body,{childList:true,subtree:true});
+})();}catch(e){console.error(e)}
 
 }catch(e){console.error(e)}
 </script>
