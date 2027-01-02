@@ -1994,7 +1994,7 @@ function speciesOwnedQty(name){
 // for species whose imported cards didn't name-match during CSV import,
 // which happens most often with regional-variant cards).
 function isOwned(name){
-  return speciesOwnedQty(name) > 0 || !!STATE.manualOwned[name];
+  return !(window.kdNeed&&window.kdNeed(name)) && (speciesOwnedQty(name) > 0 || !!STATE.manualOwned[name]);
 }
 function toggleManualOwned(name){
   if(STATE.manualOwned[name]) delete STATE.manualOwned[name];
@@ -6835,7 +6835,7 @@ function renderPocket(slot, editMode, selection, hl){
   }
   const qty = speciesOwnedQty(slot.display);
   const manualFlag = !!STATE.manualOwned[slot.display];
-  const owned = qty>0 || manualFlag;
+  const need = !!(window.kdNeed&&window.kdNeed(slot.display)); const owned = !need && (qty>0 || manualFlag);
   const pick = !!STATE.picks[slot.display];
   const pickedCard = pick ? pickedCardFor(slot.display) : null;
   const setLabel = pickedCard ? [pickedCard.set, pickedCard.cardNumber ? '#'+pickedCard.cardNumber : ''].filter(Boolean).join(' ') : '';
@@ -6860,13 +6860,13 @@ function renderPocket(slot, editMode, selection, hl){
           ${sp && sp.types ? `<span class="typedots">${typeDots(sp.types)}</span>` : ''}
         </div>
         <div class="body">
-          <div class="nm">${esc(slot.display)}</div>
+          <div class="nm">${esc(slot.display)}</div>${need?'<div class="setmini">Still need</div>':''}
           ${owned && taxLabel ? `<div class="taxmini">${esc(taxLabel)}</div>` : ''}
           ${owned && fromName ? `<div class="evomini">Evolves from ${esc(fromName)}${(() => { const ei = evoInfo(sp); return ei && !ei.tags.includes('battle') && !ei.tags.includes('cosmetic') ? ' · <span class="evo-m">' + esc(evoShort(ei)) + '</span>' : ''; })()}</div>` : ''}
           ${setLabel ? `<div class="setmini">${esc(setLabel)}</div>` : ''}
         </div>
         <div class="foot">
-          ${faSymbolHTML(slot.display)}${owned?'<span class="dot owned" role="img" aria-label="Owned" title="Owned"></span>':''}${pick?'<span class="dot pick" role="img" aria-label="Binder pick chosen" title="Binder pick chosen"></span>':''}
+          <button class="iconbtn xs" data-need="${esc(slot.display)}" title="${need?'I have it':'Still need it'}" aria-label="${need?'I have it':'Still need it'}">${need?'＋':'－'}</button>${faSymbolHTML(slot.display)}${owned?'<span class="dot owned" role="img" aria-label="Owned" title="Owned"></span>':''}${pick?'<span class="dot pick" role="img" aria-label="Binder pick chosen" title="Binder pick chosen"></span>':''}
           ${pickedCard ? `<button class="iconbtn xs" data-action="edit-card" data-card="${esc(pickedCard.id)}" title="Edit this card" aria-label="Edit this card">${ICONS.edit}</button>` : ''}
           ${qty===0 ? `<button class="iconbtn xs mark-owned-btn" data-action="toggle-manual-owned" data-species="${esc(slot.display)}" title="${manualFlag?'Unmark as owned':'Mark as owned (card not matched by import)'}" aria-label="${manualFlag?'Unmark as owned':'Mark as owned'}">${manualFlag?ICONS.check:ICONS.plus}</button>` : ''}
         </div>
@@ -8298,7 +8298,7 @@ function ckOwned(name){
     STATE.collection.forEach(c => { if(c.species) qty.set(c.species, (qty.get(c.species) || 0) + (Number(c.quantity) || 0)); });
     ckMemo = { qty };
   }
-  return (ckMemo.qty.get(name) || 0) > 0 || !!STATE.manualOwned[name];
+  return !(window.kdNeed&&window.kdNeed(name)) && ((ckMemo.qty.get(name) || 0) > 0 || !!STATE.manualOwned[name]);
 }
 function ckCompare(a, b){
   const ka = String(a.baseSpecies || a.name).toLowerCase(), kb = String(b.baseSpecies || b.name).toLowerCase();
@@ -12620,6 +12620,19 @@ document.addEventListener('click',e=>{ const el=e.target.closest('[data-v7]'); i
 document.addEventListener('change',e=>{ if(e.target.id==='kdFaV'){ S().faV=e.target.checked; persist('settings'); } });
 let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(()=>{ apply(); const [r]=location.hash.replace('#/','').split('/'), head=Q('#main .pagehead');
   if((r==='binders'||r==='tools')&&head&&!Q('#main [data-v7]')) head.insertAdjacentHTML('afterend','<button class="btn" data-v7="open" style="margin-bottom:10px">Full art only check</button>'); },600)}).observe(document.body,{childList:true,subtree:true});
+})();}catch(e){console.error(e)}
+;try{(function(){
+const S=()=>STATE.settings;
+const fullArt=c=>faChoiceFor(faRarityOf(c))||(S().faV!==false&&/[\s-](V|VMAX|VSTAR|V-UNION)$/.test(c.productName||''));
+window.kdNeed=n=>{ if(!STATE||!S()) return false; const set=(S().need||{})[n]; if(set!==undefined) return set;
+  const l=cardsForSpecies(n).filter(c=>c.quantity>0); return l.length>0&&l.every(fullArt); };
+const has=n=>(speciesOwnedQty(n)>0||!!STATE.manualOwned[n]);
+document.addEventListener('click',e=>{ const el=e.target.closest('[data-need]'); if(!el) return; e.stopImmediatePropagation(); e.preventDefault();
+  const n=el.dataset.need, now=window.kdNeed(n); (S().need=S().need||{})[n]=!now; if(now&&!has(n)){ STATE.manualOwned[n]=true; persist('manualOwned'); }
+  persist('settings'); render(); toast(n+(now?' marked as had.':' marked as still needed.')); },true);
+let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(()=>{ const m=location.hash.match(/^#\/pokedex\/(.+)$/), head=document.querySelector('#main .page h1'); if(!m||!head||document.querySelector('#main .kdneed')) return;
+  const n=decodeURIComponent(m[1]); if(!speciesByName.has(n)) return;
+  head.parentNode.insertAdjacentHTML('beforeend',`<button class="btn sm kdneed" data-need="${esc(n)}">${window.kdNeed(n)?'Still need it · tap if you have it':'Mark as still needed'}</button>`); },300)}).observe(document.body,{childList:true,subtree:true});
 })();}catch(e){console.error(e)}
 
 }catch(e){console.error(e)}
