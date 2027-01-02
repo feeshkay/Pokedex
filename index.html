@@ -12351,14 +12351,20 @@ function tidy(){
 let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(tidy,250)}).observe(document.body,{childList:true,subtree:true});
 })();}catch(e){console.error(e)}
 ;try{(function(){
-const S=()=>STATE.settings, Q=s=>document.querySelector(s), big=n=>/^(Mega |Gigantamax |Eternamax )/.test(n||'');
+const S=()=>STATE.settings, Q=s=>document.querySelector(s), big=n=>/^(Mega |Gigantamax |Eternamax )|\(Eternamax\)$/.test(n||'');
 const full=c=>faChoiceFor(faRarityOf(c));
 const lay=computeBinderLayout; computeBinderLayout=s=>lay(s.filter(x=>!big(x.name)));
 function megaBinder(){
   let b=(STATE.binders||[]).find(x=>x.id==='kdmega');
-  if(!b&&!S().megaMade){ const base=n=>n.replace(/^\S+ /,'');
+  if(!b&&!S().megaMade){ const base=n=>n.replace(/^(Mega|Gigantamax|Eternamax) | \(Eternamax\)$/g,'');
     b={id:'kdmega',name:'Mega & Max',cols:3,rows:3,created:todayISO(),items:SPECIES.filter(s=>big(s.name)).sort((a,c)=>base(a.name).localeCompare(base(c.name))||a.name.localeCompare(c.name)).map(s=>({id:uid(),kind:'pokemon',species:s.name,cardId:null,newPage:false}))};
     (STATE.binders=STATE.binders||[]).push(b); S().megaMade=1; cbSave(); persist('settings'); }
+  const E='Eternatus (Eternamax)';
+  if(b&&speciesByName.has(E)){ let slot=b.items.find(i=>i.species===E);
+    if(!slot){ let at=b.items.findIndex(i=>i.species.replace(/^(Mega|Gigantamax) /,'').localeCompare('Eternatus')>0); if(at<0) at=b.items.length;
+      slot={id:uid(),kind:'pokemon',species:E,cardId:null,newPage:false}; b.items.splice(at,0,slot); cbSave(); }
+    const old=b.items.find(i=>i.species==='Eternatus'&&i.cardId);
+    if(old&&!slot.cardId){ slot.cardId=old.cardId; b.items.splice(b.items.indexOf(old),1); cbSave(); } }
   return b;
 }
 let laid=false;
@@ -12536,8 +12542,8 @@ let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(tidy,400)}).observ
 })();}catch(e){console.error(e)}
 ;try{(function(){
 const S=()=>STATE.settings;
-const isMax=c=>/\bv-?max\b|giganta?max|eternamax|\bmega\b|^m /i.test(c.productName||'')||/\bv-?max\b/i.test(c.rarity||'')||/^(Mega |Gigantamax |Eternamax )/.test(c.species||'');
-const base=n=>String(n||'').replace(/^(Mega|Gigantamax|Eternamax) /,'');
+const isMax=c=>/\bv-?max\b|giganta?max|eternamax|\bmega\b|^m /i.test(c.productName||'')||/\bv-?max\b/i.test(c.rarity||'')||/^(Mega |Gigantamax |Eternamax )|\(Eternamax\)$/.test(c.species||'');
+const base=n=>String(n||'').replace(/^(Mega|Gigantamax|Eternamax) | \(Eternamax\)$/g,'');
 const same=(a,b)=>a&&a.set===b.set&&a.cardNumber===b.cardNumber&&a.variance===b.variance;
 function move(){
   const b=cbGet('kdmega'); if(!b||!STATE.collection.length) return;
