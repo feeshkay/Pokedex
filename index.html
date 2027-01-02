@@ -12704,19 +12704,19 @@ const redraw=()=>{ Q('#qList').innerHTML=results(Q('#qFind').value); };
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-q]'); if(!el) return; e.preventDefault(); e.stopPropagation();
   const k=el.dataset.q, v=el.dataset.v;
-  if(k==='tick'){ if(ticks()[v]) delete ticks()[v]; else ticks()[v]=true; persist('settings'); render(); }
+  if(k==='tick'){ const on=!ticks()[v]; if(on) ticks()[v]=true; else delete ticks()[v]; persist('settings'); document.querySelectorAll('[data-q="tick"]').forEach(x=>{ if(x.dataset.v!==v) return; x.setAttribute('aria-pressed',on); x.textContent=on?'✓':''; x.style.background=on?'#1f9d55':'rgba(0,0,0,.55)'; }); }
   if(k==='fav'){ const b=cbGet(v); b.fav=!b.fav; cbSave(); render(); }
   if(k==='search') search();
   if(k==='lines'){ S().linePages=!linesOn(); persist('settings'); rebuildBinder(); render(); }
   if(k==='gather'){ const b=cbGet(v), n=b.items.map(i=>i.species).filter(Boolean); if(!cardsFor(b,n).length) toast('No more cards to move here.'); else window.kdOffer([v],n); }
-  if(k==='all'){ const snap=captureUndo(); found.forEach(c=>ticks()[c.id]=true); persist('settings'); redraw(); render(); offerUndo('Ticked '+found.length+' cards.',snap); }
+  if(k==='all'){ const snap=captureUndo(); found.forEach(c=>ticks()[c.id]=true); persist('settings'); redraw(); const y=scrollY; render(); scrollTo(0,y); offerUndo('Ticked '+found.length+' cards.',snap); }
   if(k==='ignore'){ const b=cbGet(cur.id); (b.ignored=b.ignored||[]).push(v); cbSave(); show(); }
   if(k==='skip'){ closeModal(); next(); }
   if(k==='go'){ const snap=captureUndo(), ids=[...document.querySelectorAll('[data-qmove]:checked')].map(x=>x.dataset.qmove);
     ids.forEach(id=>{ const c=STATE.collection.find(x=>x.id===id); if(STATE.picks[c.species]===id) replaceQueue.push({species:c.species,gone:id}); detach(c,cur.id); window.kdPlace(c,'b:'+cur.id); });
     save(); closeModal(); render(); offerUndo('Moved '+ids.length+' cards.',snap); if(queue.length) next(); else askReplacement(); }
 },true);
-document.addEventListener('change',e=>{ const id=e.target.dataset.qtick; if(!id) return; if(e.target.checked) ticks()[id]=true; else delete ticks()[id]; persist('settings'); render(); redraw(); });
+document.addEventListener('change',e=>{ const id=e.target.dataset.qtick; if(!id) return; if(e.target.checked) ticks()[id]=true; else delete ticks()[id]; persist('settings'); const y=scrollY; render(); scrollTo(0,y); redraw(); });
 document.addEventListener('input',e=>{ if(e.target.id==='qFind') redraw(); });
 const r0=render; render=function(...a){
   let was=false; try{ was=!!localStorage.getItem('kdTickReset'); if(S().confirmReset) localStorage.setItem('kdTickReset','1'); }catch(e){}
@@ -12910,6 +12910,40 @@ async function answer(url){
   if(terms[0][0]!=='set.id') all.reverse();  // newest first
   return {data:await each(all.slice((page-1)*size,page*size),c=>full(c.id)),totalCount:all.length};
 }
+/* move saved picture links off the old service: one swap at a time, only once the new picture has loaded */
+const isOld=u=>String(u||'').includes('images.pokemontcg.io');
+const loads=u=>new Promise(ok=>{ const i=new Image(); i.onload=()=>ok(true); i.onerror=()=>ok(false); i.src=u; });
+function oldPictures(){
+  const info=STATE.settings.cardInfo||{}, byKey=new Map(STATE.collection.map(c=>[fxKey(c),c])), list=[];
+  Object.entries(info).forEach(([k,v])=>{ if(!v||!isOld(v.img)) return; const c=byKey.get(k); list.push({rec:v,name:c&&(c.productName||c.species),set:c&&c.set,num:c&&c.cardNumber}); });
+  wList().forEach(w=>{ if(isOld(w.img)) list.push({rec:w,name:w.name,set:w.set,num:w.num}); });
+  return list;
+}
+async function newPicture(x){
+  if(!x.name||!x.num) return null;
+  const word=String(x.name).split(/[\s(]/)[0];
+  const hits=(await get('cards?name='+encodeURIComponent(word))).filter(c=>c.image&&fxNum(c.localId).toLowerCase()===fxNum(x.num).toLowerCase());
+  const cards=await each(hits,c=>get('cards/'+encodeURIComponent(c.id))), want=fxNorm(x.set);
+  let m=cards.filter(c=>fxNorm(c.set.name)===want);
+  if(!m.length) m=cards.filter(c=>{ const n=fxNorm(c.set.name); return want&&(n.includes(want)||want.includes(n)); });
+  if(m.length!==1) return null;  // never guess between two
+  const u=m[0].image+'/low.webp'; return await loads(u)?u:null;
+}
+let moving=false;
+window.kdMovePictures=async()=>{
+  if(moving) return; moving=true; const list=oldPictures(); let done=0, left=0;
+  for(let i=0;i<list.length;i++){
+    const x=list[i], u=await newPicture(x).catch(()=>null);
+    if(u){ x.rec.oldImg=x.rec.img; x.rec.img=u; done++; } else left++;
+    if(i%20===19){ persist('settings'); toast('Moved '+done+' of '+list.length+' pictures…'); }
+  }
+  persist('settings'); moving=false; render();
+  openModal('Pictures moved','<p><b>'+done+'</b> moved to the new database.</p>'+(left?'<p><b>'+left+'</b> had no sure match and kept their old link.</p>':''),'');
+};
+const addButton=()=>{ if(!/^#\/(tools|settings)/.test(location.hash)||document.querySelector('#kdMove')||!STATE.settings) return;
+  const head=document.querySelector('#main .pagehead'), n=head&&oldPictures().length; if(!n) return;
+  const b=document.createElement('button'); b.id='kdMove'; b.className='btn accent'; b.style.marginBottom='10px'; b.textContent='Move '+n+' old pictures'; b.onclick=()=>{ b.disabled=true; b.textContent='Moving… keep this open'; window.kdMovePictures(); }; head.after(b); };
+let soon; new MutationObserver(()=>{ if(!soon) soon=setTimeout(()=>{ soon=0; try{ addButton(); }catch(e){ console.error(e); } },600); }).observe(document.body,{childList:true,subtree:true});
 window.fetch=(input,init)=>{ const url=typeof input==='string'?input:(input&&input.url)||''; if(!url.startsWith(OLD)) return real(input,init);
   return answer(url).then(j=>new Response(JSON.stringify(j),{status:200,headers:{'Content-Type':'application/json'}})); };
 })();}catch(e){console.error(e)}
