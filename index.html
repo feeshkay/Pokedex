@@ -1060,7 +1060,16 @@ function openPageBreakModal(){
     location.hash = '#/binder/' + binderPage; render();
   }));
 }
+var lineCache;
+function linesOn(){ try{ return STATE.settings.linePages!==false; }catch(e){ return true; } }
+function lineName(s){ if(!s) return 'zzz'; return (s.evoFamily && lineCache && lineCache.get(s.evoFamily)) || s.baseSpecies || s.name; }
+function lineKey(s){ return s?String(s.evoFamily||s.baseSpecies||s.name):''; }
+function lineSort(a,b){ return lineName(a).localeCompare(lineName(b)) || lineKey(a).localeCompare(lineKey(b)) || (a.evoOrder||0)-(b.evoOrder||0) || (a.so||a.dex||0)-(b.so||b.dex||0) || a.name.localeCompare(b.name); }
 function computeBinderLayout(species){
+  lineCache=new Map(); const top=new Map();
+  species.forEach(x=>{ if(!x.baseSpecies&&x.evoFamily&&(!top.has(x.evoFamily)||(x.evoOrder||0)>(top.get(x.evoFamily).evoOrder||0))) top.set(x.evoFamily,x); });
+  top.forEach((x,k)=>lineCache.set(k,x.name));
+  let prevLine=null; const lp=false; // main binder keeps its own order
   const byPath = new Map();
   for(const s of species){
     const path = [s.group, s.category, s.subcategory].join('||');
@@ -1104,7 +1113,8 @@ function computeBinderLayout(species){
       for(const subcategory of subs){
         const path = [group,category,subcategory].join('||');
         if(!byPath.has(path)) continue;
-        const list = sortByFamilyThenEvo(byPath.get(path));
+        const list = lp ? byPath.get(path).slice().sort(lineSort) : sortByFamilyThenEvo(byPath.get(path));
+        prevLine=null;
         if(!list.length) continue;
         if(category!==lastCat || group!==lastGroup || subcategory!==lastSub){
           if(lastSub !== null){ flushEnd('sub'); if(category!==lastCat || group!==lastGroup) flushEnd('category'); if(group!==lastGroup) flushEnd('group'); }
@@ -1124,7 +1134,7 @@ function computeBinderLayout(species){
           putHead('category',{type:'CATEGORY LABEL',labelLevel:'CATEGORY',display:category,dex:null,group,category,subcategory,evoFamily:null,evoOrder:null,key:'CATEGORY::'+category,taxBreak: group!==lastGroup ? null : 'NEW CATEGORY'});
         }
         if(subcategory!==NO_SUB) putHead('sub',{type:'SUBCATEGORY LABEL',labelLevel:'SUBCATEGORY',display:subcategory,dex:null,group,category,subcategory,evoFamily:null,evoOrder:null,key:'SUBCATEGORY::'+subcategory,taxBreak:null});
-        const putPk = (s, extra) => place(Object.assign({type:'POKÉMON',labelLevel:null,display:s.name,dex:s.dex,group,category,subcategory,evoFamily:s.evoFamily,evoOrder:s.evoOrder}, extra || null));
+        const putPk = (s, extra) => (lp && prevLine!==null && lineKey(s)!==prevLine && padToNextPage(), prevLine=lineKey(s), place)(Object.assign({type:'POKÉMON',labelLevel:null,display:s.name,dex:s.dex,group,category,subcategory,evoFamily:s.evoFamily,evoOrder:s.evoOrder}, extra || null));
         const secKey = layoutSecKey(category, subcategory);
         const manual = (LAYOUT_OPTS.sectionOrder || {})[secKey];
         if(manual && manual.length){
@@ -1167,7 +1177,8 @@ function computeBinderLayout(species){
           let prevPath = [];
           const keep = !!LAYOUT_OPTS.keepLines, room = () => pocket === 0 ? 9 : 9 - pocket;
           runs.forEach((r, i) => {
-            if(i > 0 && deepRows) skipToRow();
+            if(lp && i > 0){ padToNextPage(); prevLine=null; } else if(i > 0 && deepRows) skipToRow();
+            if(lp) r.m.sort(lineSort);
             let nLbl = 0, lbl = [];
             if(r.key && dl !== 'none'){
               if(dl === 'all'){ let c = 0; while(c < prevPath.length && c < r.path.length && prevPath[c] === r.path[c]) c++; lbl = r.path.slice(c); if(!lbl.length) lbl = [r.path[r.path.length-1]]; }
@@ -1179,8 +1190,8 @@ function computeBinderLayout(species){
             lbl.forEach(t => place({type:'ROW LABEL',labelLevel:'THE GROUP',display:t,dex:null,group,category,subcategory,evoFamily:null,evoOrder:null,key:'ROWGROUP::'+t,taxBreak:null}));
             prevPath = r.path; prevFam = null;
             r.m.forEach((s, k) => {
-              if(r.rb.has(s.name) || (vert && r.cb.has(s.name) && (() => { const len = r.cl.get(s.name) || 1, room3 = pocket % 3 === 0 ? 3 : 3 - pocket % 3; return len > 3 ? pocket % 3 !== 0 : (len >= 2 && room3 < len); })())){ skipToRow(); prevFam = null; }
-              if(keep && k > 0 && r.cb.has(s.name)){
+              if(lp){} else if(r.rb.has(s.name) || (vert && r.cb.has(s.name) && (() => { const len = r.cl.get(s.name) || 1, room3 = pocket % 3 === 0 ? 3 : 3 - pocket % 3; return len > 3 ? pocket % 3 !== 0 : (len >= 2 && room3 < len); })())){ skipToRow(); prevFam = null; }
+              if(!lp && keep && k > 0 && r.cb.has(s.name)){
                 const len = r.cl.get(s.name) || 1, k2 = layoutFamKey(s);
                 if(len <= 9 && room() < len && !(mode !== 'off' && prevFam !== null && k2 !== prevFam && false)) padToNextPage();
               }
@@ -1209,7 +1220,7 @@ function computeBinderLayout(species){
             const gm = new Map(), rest = [];
             body.forEach(s => { const c = ROW_CLUSTERS[s.name]; if(!c){ rest.push(s); return; } if(!gm.has(c.l)) gm.set(c.l, {o:c.o, l:c.l, m:[]}); gm.get(c.l).m.push(s); });
             [...gm.values()].sort((a,b) => a.o - b.o).forEach((g, i) => {
-              if(i > 0 || pins.length) skipToRow();
+              if(lp && i > 0){ padToNextPage(); prevLine=null; } else if(i > 0 || pins.length) skipToRow();
               place({type:'ROW LABEL',labelLevel:'THE GROUP',display:g.l,dex:null,group,category,subcategory,evoFamily:null,evoOrder:null,key:'ROWGROUP::'+g.l,taxBreak:null});
               prevFam = null; g.m.forEach(putFam);
             });
@@ -3024,7 +3035,7 @@ function render(){
   }
 }
 
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => render());
 
 document.addEventListener('click', (e) => {
   if(!e.target.closest('.gs-wrap')) closeAllSearchDropdowns();
@@ -3742,6 +3753,7 @@ function addToManySave(){
   pokedexSelectMode = false; pokedexSelection = [];
   render();
   offerUndo('Added to ' + targets.map(b => b.name).join(', ') + '.', snap);
+  kdOffer(targets.map(b => b.id), kdPending);
 }
 function pickForBinders(){
   openSpeciesPicker({ title:'Choose Pokémon', confirmLabel:'Next', have:new Set(), family:true,
@@ -3754,7 +3766,7 @@ function openCollectAll(){
   sortThemes().forEach(t => (window.kdCardsFor ? window.kdCardsFor(t) : []).forEach(c => { if(c && ((STATE.settings.tags||{})[t]||[]).includes(c.id)) have.add(c.species); }));
   location.hash = '#/binders/' + b.id;
   setTimeout(() => openSpeciesPicker({ title:'Add your favorites', confirmLabel:'Add', have, family:true, note:'Pokémon already in a binder are hidden. Untick the box to see them.',
-    onDone: names => { names.forEach(n => { if(!b.items.some(i => i.species === n)) b.items.push({ id: uid(), kind:'pokemon', species:n, cardId:null, newPage:false }); }); cbSave(); render(); } }), 50);
+    onDone: names => { names.forEach(n => { if(!b.items.some(i => i.species === n)) b.items.push({ id: uid(), kind:'pokemon', species:n, cardId:null, newPage:false }); }); cbSave(); render(); kdOffer([b.id], names); } }), 50);
 }
 const TRADE = 'Trade binder';
 const act = (a, to, label, cls) => `<button class="btn ${cls||''}" data-sort="${a}" data-to="${esc(to||'')}">${label}</button>`;
@@ -5949,11 +5961,21 @@ function cbSave(){ persist('binders'); }
 function cbPer(b){ return b.cols * b.rows; }
 function cbLayoutId(b){ return b.cols + 'x' + b.rows; }
 // -> array of pages; each page is an array of { item, idx } in pocket order
+function cbAuto(b){ return linesOn() && !b.manual && !(b.rule && b.rule.type!=='pokemon'); }
+function cbOrder(b){
+  const all=b.items.map((it,idx)=>({it,idx})); if(!cbAuto(b)) return all;
+  const out=[]; let run=[]; const sp=x=>speciesByName.get(x.it.species)||{name:x.it.species||''};
+  const flush=()=>{ out.push(...run.sort((a,c)=>lineSort(sp(a),sp(c)))); run=[]; };
+  all.forEach(x=>{ if(x.it.kind==='pokemon') run.push(x); else { flush(); out.push(x); } }); flush(); return out;
+}
 function cbLayout(b){
   const per = cbPer(b), pages = [[]];
-  b.items.forEach((it, idx) => {
+  const auto = cbAuto(b); let prev = null;
+  cbOrder(b).forEach(({it, idx}) => {
     let cur = pages[pages.length-1];
-    if(it.newPage && cur.length > 0){ cur = []; pages.push(cur); }
+    const k = auto && it.kind === 'pokemon' ? lineKey(speciesByName.get(it.species) || {name:it.species}) : null;
+    const turn = k !== null && prev !== null && k !== prev; prev = k;
+    if((it.newPage || turn) && cur.length > 0){ cur = []; pages.push(cur); }
     else if(cur.length >= per){ cur = []; pages.push(cur); }
     cur.push({ item:it, idx });
   });
@@ -5972,7 +5994,7 @@ function cbStats(b){
 
 function renderBindersRoute(args){ return args[0] ? renderCustomBinder(args) : renderBindersHub(); }
 function renderBindersHub(){
-  const mine = STATE.binders || [];
+  const mine = (STATE.binders || []).slice().sort((a,b)=>(b.fav?1:0)-(a.fav?1:0) || a.name.localeCompare(b.name));
   const card = (nav, icon, title, desc, stat) => `
     <button class="card toolcard" data-nav="${nav}">
       <div class="toolcard-ico">${ICONS[icon]}</div>
@@ -5988,7 +6010,7 @@ function renderBindersHub(){
     ${card('binder','binder','Main binder','One pick per Pokémon, ordered by your sections.', `${fmtInt(BINDER.length)} pockets · ${BINDER_MAX_PAGE} pages`)}
     ${card('extras','extras','Extras binder','Every copy beyond your main-binder picks.', 'Built automatically from your collection')}
     <div class="section-title">Your other binders</div>
-    ${mine.length ? mine.map(b => { const s = cbStats(b); return card('binders/'+b.id, 'binder', b.name,
+    ${mine.length ? mine.map(b => { const s = cbStats(b); return `<button class="btn sm" data-q="fav" data-v="${esc(b.id)}" style="margin:6px 0 2px">${b.fav?'★ Favorite':'☆ Favorite'}</button>` + card('binders/'+b.id, 'binder', b.name,
         `${b.cols} × ${b.rows} pockets per page`,
         s.mons ? `${s.mons} Pokémon · ${s.owned} owned · ${s.pages} page${s.pages===1?'':'s'}` : 'Empty — open it to add Pokémon'); }).join('')
       : `<div class="panel emptystate" style="padding:30px 20px;">No other binders yet. Tap <strong>New binder</strong> to set one up — a favourites binder, a Pikachu binder, a trade binder, anything you like.</div>`}
@@ -6117,7 +6139,7 @@ function openAddToBinder(b){
     have, newPageOption: !!b.items.length, family: true,
     onDone: (names, o) => {
       names.forEach((n, i) => b.items.push({ id: uid(), kind:'pokemon', species:n, cardId:null, newPage: !!(o.newPage && i === 0) }));
-      cbSave(); toast(`${names.length} Pokémon added.`); render();
+      cbSave(); toast(`${names.length} Pokémon added.`); render(); kdOffer([b.id], names);
     },
   });
 }
@@ -6194,6 +6216,8 @@ function openChooseCard(b, itemId){
 }
 function handleCbAction(el){
   const d = el.dataset, b = d.id ? cbGet(d.id) : null;
+  // arranging by hand keeps what is on screen, then stops the automatic order for that binder
+  if(b && ['left','right','moveto','newpage'].includes(d.cb) && cbAuto(b)){ const pg=cbLayout(b); b.items=pg.flatMap((p,n)=>p.map((c,i)=>(c.item.newPage=n>0&&i===0, c.item))); b.manual=true; cbSave(); if(d.cb!=='moveto'){ render(); toast('Now in your own order. Tap the button again to move.'); return; } }
   const it = b && d.item ? b.items.find(x => x.id === d.item) : null;
   switch(d.cb){
     case 'new': openNewBinderModal(); break;
@@ -7402,7 +7426,7 @@ function spotMatches(c){
     const tg = STATE.settings.tags || {};
     sortThemes().forEach(t => { if(STATE.collection.some(x => x.species === c.species && (tg[t]||[]).includes(x.id))) out.push({ key:'t:'+t, name:t }); });
   }
-  return out;
+  return out.filter(m => !((m.key.startsWith('b:') && (cbGet(m.key.slice(2))||{}).ignored)||[]).includes(c.id));
 }
 function spotsNow(c){
   const out = (STATE.binders||[]).filter(b => b.items.some(i => i.cardId === c.id)).map(b => ({ key:'b:'+b.id, name:b.name }));
@@ -12636,6 +12660,138 @@ let t; new MutationObserver(()=>{clearTimeout(t);t=setTimeout(()=>{ const m=loca
 })();}catch(e){console.error(e)}
 
 }catch(e){console.error(e)}
+
+;try{(function(){
+const S=()=>STATE.settings, Q=s=>document.querySelector(s), ticks=()=>S().ticked||(S().ticked={});
+const own=()=>STATE.collection.filter(c=>c.quantity>0), nm=c=>c.species||c.productName||'';
+const line=c=>[c.set,c.cardNumber?'#'+c.cardNumber:'',c.variance||'Normal'].filter(Boolean).join(' · ');
+const row=(c,inner,tail)=>`<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><label style="display:flex;gap:10px;align-items:center;flex:1;min-width:0">${inner}<span style="width:46px;flex:none">${thumbHTML(c,'100%')}</span><span><b>${esc(nm(c))}</b><br><small>${esc(line(c))}</small>${tail[0]}</span></label>${tail[1]||''}</div>`;
+/* add Pokémon -> offer the cards */
+let queue=[], cur=null;
+window.kdOffer=(ids,names)=>{ queue=ids.map(id=>({id,names:[...names]})); setTimeout(next,80); };
+function cardsFor(b,names){ const set=new Set(names); return own().filter(c=>set.has(c.species)&&!(b.ignored||[]).includes(c.id)&&!b.items.some(i=>i.cardId===c.id)).sort((a,b)=>nm(a).localeCompare(nm(b))); }
+function next(){ cur=queue.shift(); if(!cur) return; const b=cbGet(cur.id); if(!b||!cardsFor(b,cur.names).length) return next(); show(); }
+function show(){
+  const b=cbGet(cur.id), list=cardsFor(b,cur.names); if(!list.length){ closeModal(); return next(); }
+  openModal('Move your cards to '+esc(b.name)+'?',`<p>Ticked cards will move here. Cards already in another binder start unticked.</p>`+list.map(c=>{const at=spotsNow(c);
+    return row(c,`<input type="checkbox" data-qmove="${esc(c.id)}" ${at.length?'':'checked'}>`,[at.length?`<br><b>Now in ${esc(at.map(x=>x.name).join(', '))}</b>`:'',`<button class="btn sm ghost" data-q="ignore" data-v="${esc(c.id)}">Ignore</button>`])}).join(''),
+    '<button class="btn ghost" data-q="skip">Not now</button> <button class="btn accent" data-q="go">Move ticked cards</button>');
+}
+function detach(c,keep){
+  (STATE.binders||[]).forEach(o=>{ if(o.id===keep) return; o.items.slice().forEach(i=>{ if(i.cardId!==c.id) return; if(o.items.some(x=>x!==i&&x.species===i.species)) o.items.splice(o.items.indexOf(i),1); else i.cardId=null; }); });
+  Object.values(S().tags||{}).forEach(a=>{ const n=a.indexOf(c.id); if(n>=0) a.splice(n,1); });
+}
+const save=()=>{ cbSave(); persist('picks'); persist('settings'); };
+/* check off */
+function keyFor(species){ const p=STATE.picks[species]&&pickedCardFor(species); if(p) return p.id; const c=cardsForSpecies(species).find(c=>c.quantity>0&&!spotsNow(c).length); return c?c.id:(STATE.manualOwned[species]?'m:'+species:null); }
+function mark(html,key){ if(!key) return html; const on=!!ticks()[key];
+  return html.replace(/<div class="pocket[^>]*>/,m=>m+`<button data-q="tick" data-v="${esc(key)}" aria-pressed="${on}" aria-label="In its place" style="position:absolute;top:18px;right:4px;z-index:6;width:32px;height:32px;border-radius:50%;border:2px solid #fff;background:${on?'#1f9d55':'rgba(0,0,0,.55)'};color:#fff;font-size:17px;cursor:pointer">${on?'✓':''}</button>`); }
+const p1=renderPocket; renderPocket=function(slot,edit,...a){ const h=p1(slot,edit,...a); return slot&&slot.type==='POKÉMON'&&!edit&&!(window.kdNeed&&window.kdNeed(slot.display))?mark(h,keyFor(slot.display)):h; };
+const p2=renderCbPocket; renderCbPocket=function(b,cell){ const h=p2(b,cell), it=cell&&cell.item; if(!it||it.kind!=='pokemon'||cbEdit) return h; const c=cbCardOf(it); return mark(h,c?c.id:(!it.cardId&&!it.want?keyFor(it.species):null)); };
+const p3=renderExtraPocket; renderExtraPocket=function(cell,...a){ const h=p3(cell,...a); if(!cell||cell.type==='label') return h; const i=cell.cardInfo||(cell.copies||[])[0]; return i&&i.cardId?mark(h,'x:'+i.cardId+':'+(cell.copyIndex||1)):h; };
+/* search and tick */
+function hay(c){ const s=speciesByName.get(c.species)||{}; return norm([nm(c),lineName(s.name?s:{name:nm(c)}),s.group,s.category,s.subcategory,...(s.deep||[]),c.set,c.cardNumber,...spotsNow(c).map(x=>x.name)].join(' ')); }
+let found=[];
+function results(q){
+  const w=norm(q||'').split(' ').filter(Boolean);
+  found=own().filter(c=>{ if(!w.length) return true; const h=hay(c); return w.every(x=>h.includes(x)); }).sort((a,b)=>nm(a).localeCompare(nm(b)));
+  const done=found.filter(c=>ticks()[c.id]).length;
+  return `<p><b>${done}</b> of ${found.length} in place</p>`+(w.length&&found.length?`<p><button class="btn sm accent" data-q="all">Tick all ${found.length}</button></p>`:'')+found.slice(0,60).map(c=>row(c,`<input type="checkbox" data-qtick="${esc(c.id)}" ${ticks()[c.id]?'checked':''} style="width:24px;height:24px">`,['<br><small>'+esc(spotsNow(c).map(x=>x.name).join(', ')||'Main / not chosen')+'</small>'])).join('')+(found.length>60?'<p>Type more to see the rest.</p>':'');
+}
+const search=()=>openModal('Check off cards',`<input id="qFind" type="search" placeholder="Pokémon, group, binder or set" autocomplete="off" style="width:100%"><div id="qList">${results('')}</div>`,'');
+const redraw=()=>{ Q('#qList').innerHTML=results(Q('#qFind').value); };
+document.addEventListener('click',e=>{
+  const el=e.target.closest('[data-q]'); if(!el) return; e.preventDefault(); e.stopPropagation();
+  const k=el.dataset.q, v=el.dataset.v;
+  if(k==='tick'){ if(ticks()[v]) delete ticks()[v]; else ticks()[v]=true; persist('settings'); render(); }
+  if(k==='fav'){ const b=cbGet(v); b.fav=!b.fav; cbSave(); render(); }
+  if(k==='search') search();
+  if(k==='lines'){ S().linePages=!linesOn(); persist('settings'); rebuildBinder(); render(); }
+  if(k==='gather'){ const b=cbGet(v), n=b.items.map(i=>i.species).filter(Boolean); if(!cardsFor(b,n).length) toast('No more cards to move here.'); else window.kdOffer([v],n); }
+  if(k==='all'){ const snap=captureUndo(); found.forEach(c=>ticks()[c.id]=true); persist('settings'); redraw(); render(); offerUndo('Ticked '+found.length+' cards.',snap); }
+  if(k==='ignore'){ const b=cbGet(cur.id); (b.ignored=b.ignored||[]).push(v); cbSave(); show(); }
+  if(k==='skip'){ closeModal(); next(); }
+  if(k==='go'){ const snap=captureUndo(), ids=[...document.querySelectorAll('[data-qmove]:checked')].map(x=>x.dataset.qmove);
+    ids.forEach(id=>{ const c=STATE.collection.find(x=>x.id===id); if(STATE.picks[c.species]===id) replaceQueue.push({species:c.species,gone:id}); detach(c,cur.id); window.kdPlace(c,'b:'+cur.id); });
+    save(); closeModal(); render(); offerUndo('Moved '+ids.length+' cards.',snap); if(queue.length) next(); else askReplacement(); }
+},true);
+document.addEventListener('change',e=>{ const id=e.target.dataset.qtick; if(!id) return; if(e.target.checked) ticks()[id]=true; else delete ticks()[id]; persist('settings'); render(); redraw(); });
+document.addEventListener('input',e=>{ if(e.target.id==='qFind') redraw(); });
+const r0=render; render=function(...a){
+  if(STATE.settings&&STATE.collection.length&&!S().confirmReset){ S().tickedBefore=S().ticked||{}; S().ticked={}; S().confirmReset=1; persist('settings'); }
+  const out=r0.apply(this,a), [r,id]=location.hash.replace('#/','').split('/'), head=Q('#main .pagehead');
+  if(['binder','extras','binders'].includes(r)&&head&&!Q('#qBar')) head.insertAdjacentHTML('afterend',`<div id="qBar" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px"><button class="btn accent" data-q="search">Search &amp; check off</button>${r==='binders'&&id?`<button class="btn" data-q="gather" data-v="${esc(id)}">Gather my cards</button>`:''}${r==='binders'&&id?`<button class="btn" data-q="lines">New page per evolution line: ${linesOn()?'On':'Off'}</button>`:''}</div>`);
+  return out; };
+})();}catch(e){console.error(e)}
+
+;try{(function(){
+const S=()=>STATE.settings, Q=s=>document.querySelector(s), own=()=>STATE.collection.filter(c=>c.quantity>0);
+const match=w=>own().find(c=>fxNum(c.cardNumber)===fxNum(w.num)&&fxNorm(c.set).includes(fxNorm(w.set)));
+const today=()=>new Date().toISOString().slice(0,10);
+const panel=(t,b)=>`<div class="panel" style="margin-bottom:14px"><div class="section-title" style="margin-top:0">${t}</div>${b}</div>`;
+const line=(a,b)=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--line);font-size:13px"><span>${a}</span><span style="text-align:right">${b}</span></div>`;
+/* accomplishments */
+const feats=()=>S().feats||(S().feats=[]);
+function check(){
+  const seen=S().featSeen||(S().featSeen={}), first=!S().featStart; let dirty=first, moved=false; S().featStart=1;
+  const add=(k,t,d,quiet)=>{ if(seen[k]) return; seen[k]=1; dirty=true; if(!quiet) feats().push({t,d:String(d||today()).slice(0,10)}); };
+  wList().forEach(w=>{ const c=match(w); if(!c) return;
+    add('w:'+w.id,'🎯 Found a card from your wishlist: '+w.name+' ('+w.set+')',c.dateAdded);
+    if(w.plan&&!w.placed){ window.kdPlace(c,w.plan); w.placed=1; dirty=moved=true; } });
+  const total=own().reduce((n,c)=>n+c.quantity,0);
+  for(let n=500;n<=total;n+=500) add('m:'+n,'🏆 Reached '+n+' cards',null,first);
+  const t=Object.keys(S().ticked||{}).length;
+  [1,25,50,...Array.from({length:50},(_,i)=>(i+1)*100)].forEach(n=>{ if(t>=n) add('t:'+n,'✅ '+n+(n===1?' card':' cards')+' in place'); });
+  const have=new Set(own().map(c=>c.species)), fam=new Map();
+  SPECIES.forEach(x=>{ if(x.evoFamily&&!x.baseSpecies&&!x.variant) fam.set(x.evoFamily,[...(fam.get(x.evoFamily)||[]),x.name]); });
+  fam.forEach((m,k)=>{ if(m.length>1&&m.every(n=>have.has(n))) add('f:'+k,'🧬 Completed a family: '+m.join(', '),null,first); });
+  (STATE.binders||[]).forEach(b=>{ const m=b.items.filter(i=>i.kind==='pokemon'); if(m.length>2&&m.every(cbOwned)) add('b:'+b.id,'📗 Completed binder: '+b.name,null,first); });
+  if(moved){ cbSave(); persist('picks'); }
+  if(dirty) persist('settings');
+}
+const recent=n=>feats().map((f,i)=>({...f,i})).sort((a,b)=>b.d.localeCompare(a.d)||b.i-a.i).slice(0,n);
+const featHTML=n=>recent(n).map(f=>line(esc(f.t),esc(f.d))).join('')||'<p style="font-size:13px">Your next win will show up here.</p>';
+/* wishlist planner */
+function speciesOf(name){ const t=' '+norm(name)+' '; let best=null; SPECIES.forEach(x=>{ if(t.includes(' '+norm(x.name)+' ')&&(!best||x.name.length>best.length)) best=x.name; }); return best; }
+const slotText=sp=>{ const s=binderSlotBySpecies.get(sp); return s?`Main binder, page ${s.page}, pocket ${s.pocket}`:'Main binder'; };
+function plan(){
+  const list=wList().filter(w=>!match(w));
+  openModal('Where wishlist cards would go',list.length?'<p>Check each spot, then confirm. When the card arrives in an upload, it goes there.</p>'+list.map(w=>{
+    const sp=speciesOf(w.name), m=spotMatches({id:w.id,species:sp,cardNumber:w.num,set:w.set,productName:w.name}).filter(x=>x.key.startsWith('b:'));
+    const opts=[...(sp?[['main',slotText(sp)]]:[]),...(STATE.binders||[]).map(b=>['b:'+b.id,b.name]),['extras','Extras']];
+    const best=w.plan||(m[0]&&m[0].key)||(sp&&!STATE.picks[sp]?'main':'extras'), now=sp&&pickedCardFor(sp);
+    return `<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><input type="checkbox" data-wchk="${esc(w.id)}" checked style="width:22px;height:22px">${w.img?fxImg(w.img,44):''}<div style="flex:1;min-width:0"><b>${esc(w.name)}</b> ${w.plan?'✓ confirmed':''}<br><small>${esc(w.set)} #${esc(w.num)}${now?' · main binder now has '+esc(now.set)+' #'+esc(now.cardNumber):''}</small><br><select data-wsel="${esc(w.id)}" style="max-width:100%">${opts.map(([k,t])=>`<option value="${esc(k)}" ${k===best?'selected':''}>${esc(t)}</option>`).join('')}</select></div></div>`;
+  }).join(''):'<p>Nothing on your wishlist is waiting to be found.</p>',list.length?'<button class="btn accent" data-v2="confirm">Confirm ticked spots</button>':'');
+}
+/* binder values */
+const pick=id=>STATE.collection.find(c=>c.id===id);
+function value(cards){ let worth=0,paid=0; cards.forEach(c=>{ if(c){ worth+=+c.marketPrice||0; paid+=+c.costPaid||0; } }); const d=worth-paid;
+  return `Worth <b>${fmtMoney(worth)}</b> · paid ${fmtMoney(paid)} · <b style="color:${d<0?'#d33':'#1f9d55'}">${d<0?'−':'+'}${fmtMoney(Math.abs(d))}</b>`; }
+const mainCards=()=>Object.values(STATE.picks).map(pick);
+const extraCards=()=>[...extrasBySpecies().values()].flat().map(x=>pick(x.cardId));
+const binderCards=b=>b.items.filter(i=>i.kind==='pokemon').map(cbCardOf);
+document.addEventListener('click',e=>{
+  const el=e.target.closest('[data-v2]'); if(!el) return; const k=el.dataset.v2;
+  if(k==='plan') plan();
+  if(k==='all') openModal('Accomplishments',featHTML(200),'');
+  if(k==='confirm'){ let n=0; document.querySelectorAll('[data-wchk]:checked').forEach(x=>{ const id=x.dataset.wchk, w=wList().find(w=>w.id===id), sel=[...document.querySelectorAll('[data-wsel]')].find(s=>s.dataset.wsel===id); if(w&&sel){ w.plan=sel.value; delete w.placed; n++; } }); persist('settings'); closeModal(); toast('Confirmed '+n+' spots.'); }
+});
+const r0=render; render=function(...a){
+  if(STATE.settings&&STATE.collection.length) try{ check(); }catch(e){ console.error(e); }
+  const out=r0.apply(this,a), [r0name,id]=location.hash.replace('#/','').split('/'), r=r0name||'dashboard', head=Q('#main .pagehead');
+  if(!head||Q('#v2box')) return out;
+  let h='';
+  if(r==='dashboard') h=panel('Recent accomplishments',featHTML(5)+'<button class="btn sm" data-v2="all" style="margin-top:8px">See all</button>');
+  if(r==='wants') h='<button class="btn accent" data-v2="plan" style="margin-bottom:10px">Plan where they’ll go</button>';
+  if(r==='binder') h=panel('Main binder value',value(mainCards()));
+  if(r==='extras') h=panel('Extras value',value(extraCards()));
+  if(r==='binders'){ const b=id&&cbGet(id);
+    if(b) h=panel('Binder value',value(binderCards(b)));
+    else if(!id){ const tg=S().tags||{};
+      h=panel('Binder values',[['Main binder',mainCards()],['Extras',extraCards()],...(STATE.binders||[]).map(b=>[b.name,binderCards(b)]),...sortThemes().filter(t=>(tg[t]||[]).length).map(t=>[t,tg[t].map(pick)])].map(([n,c])=>line(esc(n),value(c))).join('')); } }
+  if(h) head.insertAdjacentHTML('afterend','<div id="v2box">'+h+'</div>');
+  return out; };
+})();}catch(e){console.error(e)}
 </script>
 <script>
 /* Loader: opens the browser database, moves any data an older version kept in
